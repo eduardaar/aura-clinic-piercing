@@ -1,5 +1,7 @@
 # Estado atual do projeto
 
+> **Perfil Tatuador (01/12/2026).** A área Tatuagem oferece agenda própria, clientes vinculados, projetos com várias sessões e recebimentos por atendimento. A anamnese pode ser reservada por sessão e aguarda o modelo da clínica para coleta e assinatura. Cadastro e detalhes técnicos em [TATUADOR.md](./TATUADOR.md).
+
 > **Catálogo configurável de 03/11/2026 (seção 24):** Boutique com editor por
 > clínica para conteúdo, ordem/visibilidade dos componentes, cores, cartões,
 > detalhes do produto, rodapé e opções específicas de celular. Configuração

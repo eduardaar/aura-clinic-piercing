@@ -24,6 +24,7 @@ confundidos com a regra de produto vigente.
 | [R2.md](./R2.md) | Armazenamento de arquivos no Cloudflare R2. |
 | [SMTP.md](./SMTP.md) | Configuração, segurança e homologação do envio de e-mail por SMTP. |
 | [CATALOGO-BUILDER.md](./CATALOGO-BUILDER.md) | Contrato técnico do editor de catálogo. |
+| [TATUADOR.md](./TATUADOR.md) | Cadastro da conta, agenda, projetos, recebimentos e permissões da área de Tatuagem. |
 | [LANDING.md](./LANDING.md) | Landing editável e seus limites de segurança. |
 | [JOBS-EM-SEGUNDO-PLANO.md](./JOBS-EM-SEGUNDO-PLANO.md) | Fila persistente e execução assíncrona. |
 | [EVOLUCAO-OPERACIONAL-ESTOQUE-E-FINANCEIRO.md](./EVOLUCAO-OPERACIONAL-ESTOQUE-E-FINANCEIRO.md) | Ficha técnica, consumo automático, lotes/FEFO, cancelamento e devolução: o que a última rodada entregou e com quais regras. |

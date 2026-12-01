@@ -1,13 +1,13 @@
 {
-  "id": "2026-11-03-detalhe-produto-topo",
+  "id": "2026-12-01-perfil-tatuador",
   "announcements": [
     {
-      "slug": "detalhe-produto-topo",
-      "title": "Ajustes no topo dos detalhes do produto",
-      "summary": "Marca, disponibilidade e fotos com apresentação corrigida ao abrir uma joia do catálogo.",
-      "category": "Catálogo",
-      "content": "Ao abrir os detalhes de um produto, o selo de disponibilidade permanece junto às informações da joia, sem aparecer sobre o topo da página. O cabeçalho acomoda a marca e os botões em telas menores e acompanha as opções de identidade e cabeçalho fixo da loja Boutique. As fotos são exibidas inteiras, sem corte para preencher o espaço."
+      "slug": "perfil-tatuador",
+      "title": "Perfil Tatuador",
+      "summary": "Agenda, clientes, projetos e recebimentos em uma área própria para tatuadores.",
+      "category": "Atendimento",
+      "content": "A administradora pode cadastrar um profissional na categoria Tatuador e vincular sua conta em Usuários e permissões. No próprio painel, o tatuador organiza horários, agrupa sessões por projeto e acompanha sinais, pagamentos e saldos de seus atendimentos. A ficha de anamnese de tatuagem pode ser preparada por sessão enquanto aguarda o modelo da clínica."
     }
   ],
-  "source_digest": "c2e0c377121316b23a8874801d73982bf14b9e6fe101a1b12cccc072b67d77d9"
+  "source_digest": "74a350372a09e0017a6ec805780a4dbd333793fd843117b8192d41e1cff97d99"
 }

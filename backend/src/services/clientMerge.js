@@ -72,10 +72,20 @@ export async function mergeClients(db, { sourceId, targetId, reason, actor, req 
         AND ccu.table_schema=current_schema() AND ccu.table_name='clients' AND ccu.column_name='id'
     `);
     const moved = {};
+    if (references.some(({ table_name }) => table_name === "tattoo_clients")) {
+      await tx.run(`INSERT INTO tattoo_clients (professional_id, client_id, notes)
+        SELECT professional_id, ?, notes FROM tattoo_clients WHERE client_id=?
+        ON CONFLICT (professional_id, client_id) DO UPDATE SET notes=CASE
+          WHEN excluded.notes = '' OR tattoo_clients.notes = excluded.notes THEN tattoo_clients.notes
+          WHEN tattoo_clients.notes = '' THEN excluded.notes ELSE tattoo_clients.notes || E'\n' || excluded.notes END`, [targetId, sourceId]);
+      const tattooProjects = await tx.run("UPDATE tattoo_projects SET client_id=? WHERE client_id=?", [targetId, sourceId]);
+      if (tattooProjects.changes) moved.tattoo_projects = tattooProjects.changes;
+      await tx.run("DELETE FROM tattoo_clients WHERE client_id=?", [sourceId]);
+    }
     for (const reference of references) {
       const table = String(reference.table_name);
       const column = String(reference.column_name);
-      if (table === "clients" || IMMUTABLE_CLIENT_REFERENCES.has(table)) continue;
+      if (table === "clients" || table === "tattoo_clients" || IMMUTABLE_CLIENT_REFERENCES.has(table)) continue;
       if (!SAFE_IDENTIFIER.test(table) || !SAFE_IDENTIFIER.test(column)) throw new ClientMergeError("Referência de cliente inválida no banco.", 500, "unsafe_reference");
       const result = await tx.run(`UPDATE "${table}" SET "${column}"=? WHERE "${column}"=?`, [targetId, sourceId]);
       if (result.changes) moved[table] = (moved[table] || 0) + Number(result.changes);

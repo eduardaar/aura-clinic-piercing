@@ -8,6 +8,9 @@ import { tenantSubscription, invalidateSubscriptionCache } from "../services/sub
 const router = Router();
 
 router.get("/api/store-identity", withDb(async (req, res, db) => {
+  if (req.user?.role === "tattoo") {
+    return res.json({ identity: { store_name: req.tenant.name }, subscription: await tenantSubscription(req.tenant.id) });
+  }
   const theme = await db.get("SELECT * FROM catalog_theme WHERE id = 1") || {};
   const settingsRows = await db.all("SELECT key, value FROM catalog_settings");
   const settings = Object.fromEntries(settingsRows.map((row) => [row.key, row.value]));
@@ -37,7 +40,7 @@ router.get("/api/store-identity", withDb(async (req, res, db) => {
       welcome_text: settings.title || ""
     }
   });
-}));
+}, { tattoo: true }));
 
 router.patch("/api/store-identity", withDb(async (req, res, db) => {
   if (!requireRole(req, res, ["admin"])) return;

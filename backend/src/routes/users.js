@@ -37,13 +37,20 @@ async function resolveAccessLinks(db, body, current = {}) {
   const accessProfileId = Object.hasOwn(body, "access_profile_id") ? body.access_profile_id : current.access_profile_id;
   const professionalId = Object.hasOwn(body, "professional_id") ? body.professional_id : current.professional_id;
   let profile = null;
+  const requestedRole = body.role || current.role;
+  if (requestedRole === "tattoo" && (accessProfileId != null || professionalId == null)) {
+    return { error: "A conta Tatuador exige um profissional da categoria Tatuador e usa permissões próprias." };
+  }
   if (accessProfileId != null) {
     profile = await db.get("SELECT id, name, base_role FROM access_profiles WHERE id = ? AND is_active = true", [accessProfileId]);
     if (!profile) return { error: "Perfil de acesso não encontrado ou inativo." };
   }
   if (professionalId != null) {
-    const professional = await db.get("SELECT id FROM professionals WHERE id = ?", [professionalId]);
+    const professional = await db.get("SELECT id, professional_category, active FROM professionals WHERE id = ?", [professionalId]);
     if (!professional) return { error: "Profissional vinculado não encontrado." };
+    if (requestedRole === "tattoo" && (professional.professional_category !== "tattoo" || !Number(professional.active))) {
+      return { error: "Vincule um profissional ativo da categoria Tatuador." };
+    }
   }
   return {
     accessProfileId: accessProfileId ?? null,
@@ -102,7 +109,7 @@ router.patch("/api/account/profile", withDb(async (req, res, db) => {
     // outras abas/dispositivos continuam revogados.
     ...(token ? { token } : {})
   });
-}));
+}, { tattoo: true }));
 
 // Whitelist de ordenação: a query escolhe a CHAVE, o servidor define a coluna.
 const USER_SORTABLE = {
@@ -162,6 +169,9 @@ router.post("/api/users", withDb(async (req, res, db) => {
   if (links.error) return res.status(400).json({ error: links.error });
   const overrideError = validatePermissionOverrides(req.body.permission_overrides || []);
   if (overrideError) return res.status(400).json({ error: overrideError });
+  if (links.role === "tattoo" && req.body.permission_overrides?.length) {
+    return res.status(400).json({ error: "O nível Tatuador usa permissões próprias." });
+  }
   const passwordHash = await bcrypt.hash(password, 12);
   try {
     const created = await db.transaction(async (tx) => {
@@ -207,7 +217,8 @@ router.patch("/api/users/:id", withDb(async (req, res, db) => {
   const status = req.body.status || user.status || "active";
   if (!["active", "inactive"].includes(status)) return res.status(400).json({ error: "Status de usuário inválido." });
   const invalidatesSessions = Boolean(req.body.password) || role !== user.role || status !== user.status
-    || Number(links.accessProfileId || 0) !== Number(user.access_profile_id || 0);
+    || Number(links.accessProfileId || 0) !== Number(user.access_profile_id || 0)
+    || Number(links.professionalId || 0) !== Number(user.professional_id || 0);
   try {
     const updated = await db.transaction(async (tx) => {
       await tx.run(
@@ -298,6 +309,7 @@ router.put("/api/users/:id/permissions", withDb(async (req, res, db) => {
   const validationError = validatePermissionOverrides(overrides);
   if (validationError) return res.status(400).json({ error: validationError });
   if (target.role === "admin" && overrides.some((item) => !item.allowed)) return res.status(400).json({ error: "O Administrador Geral sempre possui acesso total." });
+  if (target.role === "tattoo" && overrides.length) return res.status(400).json({ error: "O nível Tatuador usa permissões próprias." });
   const reason = String(req.body?.reason || "").trim();
   if (!reason) return res.status(400).json({ error: "Informe o motivo da alteração de permissões." });
   const before = await db.all("SELECT permission, allowed FROM user_permissions WHERE user_id = ? ORDER BY permission", [target.id]);

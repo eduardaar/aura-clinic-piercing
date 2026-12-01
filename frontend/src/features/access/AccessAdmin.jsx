@@ -8,9 +8,9 @@ import { apiFetch, useFetch } from "../../lib/api";
 import { roleLabel } from "../../features/shared/helpers";
 import "./access-admin.css";
 
-const ROLE_OPTIONS = ["admin", "piercer", "reception", "finance"]
+const ROLE_OPTIONS = ["admin", "piercer", "tattoo", "reception", "finance"]
   .map((value) => ({ value, label: roleLabel(value) }));
-const PROFILE_ROLE_OPTIONS = ROLE_OPTIONS.filter(({ value }) => value !== "admin");
+const PROFILE_ROLE_OPTIONS = ROLE_OPTIONS.filter(({ value }) => value !== "admin" && value !== "tattoo");
 const LAST_ADMIN_MESSAGE = "Não é possível remover o acesso do último administrador geral. Cadastre ou promova outro administrador antes de alterar esta conta.";
 
 const emptyUser = () => ({
@@ -206,14 +206,14 @@ export function AccessAdmin() {
         professional_id: userForm.professional_id || null,
         ...(userForm.password ? {} : { password: undefined }),
         ...(!editingUser ? {
-          permission_overrides: Object.entries(permissionOverrides).map(([permission, allowed]) => ({ permission, allowed }))
+          permission_overrides: userForm.role === "tattoo" ? [] : Object.entries(permissionOverrides).map(([permission, allowed]) => ({ permission, allowed }))
         } : {})
       };
       await requestJson(`/users${editingUser ? `/${editingUser.id}` : ""}`, {
         method: editingUser ? "PATCH" : "POST",
         body: JSON.stringify(body)
       });
-      if (editingUser && overridesDirty) {
+      if (editingUser && overridesDirty && userForm.role !== "tattoo") {
         await requestJson(`/users/${editingUser.id}/permissions`, {
           method: "PUT",
           body: JSON.stringify({
@@ -366,7 +366,7 @@ export function AccessAdmin() {
             <Input label="Nome" value={userForm.name} onChange={(name) => setUserForm({ ...userForm, name })} required />
             <Input type="email" label="E-mail" value={userForm.email} onChange={(email) => setUserForm({ ...userForm, email })} required />
             <Input type="password" minLength={12} label={editingUser ? "Nova senha (opcional)" : "Senha (mínimo de 12 caracteres)"} value={userForm.password} onChange={(password) => setUserForm({ ...userForm, password })} required={!editingUser} />
-            <Select
+            {userForm.role !== "tattoo" && <Select
               label="Perfil de acesso"
               value={userForm.access_profile_id}
               onChange={(access_profile_id) => {
@@ -376,18 +376,18 @@ export function AccessAdmin() {
             >
               <option value="">Usar somente o nível padrão</option>
               {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
-            </Select>
+            </Select>}
             <Select
               label="Nível-base"
               value={userForm.role}
-              onChange={(role) => setUserForm({ ...userForm, role, access_profile_id: "" })}
+              onChange={(role) => setUserForm({ ...userForm, role, access_profile_id: "", professional_id: role === "tattoo" ? "" : userForm.professional_id })}
               required
             >
               {ROLE_OPTIONS.map(({ value, label }) => <option key={value} value={value} disabled={protectedLastAdmin() && value !== "admin"}>{label}</option>)}
             </Select>
-            <Select label="Profissional vinculado" value={userForm.professional_id} onChange={(professional_id) => setUserForm({ ...userForm, professional_id })}>
-              <option value="">Sem vínculo profissional</option>
-              {professionals.map((professional) => <option key={professional.id} value={professional.id}>{professional.name}</option>)}
+            <Select label="Profissional vinculado" value={userForm.professional_id} onChange={(professional_id) => setUserForm({ ...userForm, professional_id })} required={userForm.role === "tattoo"}>
+              <option value="">{userForm.role === "tattoo" ? "Selecione o tatuador" : "Sem vínculo profissional"}</option>
+              {professionals.filter((professional) => userForm.role !== "tattoo" || professional.professional_category === "tattoo").map((professional) => <option key={professional.id} value={professional.id}>{professional.name}</option>)}
             </Select>
             {editingUser && (
               <Select label="Status" value={userForm.status} onChange={(status) => setUserForm({ ...userForm, status })}>
@@ -397,6 +397,7 @@ export function AccessAdmin() {
             )}
           </div>
 
+          {userForm.role === "tattoo" ? <p className="field-hint">A conta acessa a área Tatuagem do profissional vinculado.</p> : <>
           <div className="access-permissions-heading">
             <div>
               <h3>Permissões efetivas</h3>
@@ -411,6 +412,7 @@ export function AccessAdmin() {
             <Button type="button" variant="secondary" onClick={() => setPermissionOverrides({})} disabled={userForm.role === "admin"}>Remover exceções</Button>
           </div>
           <PermissionEditor catalog={catalog} basePermissions={userBasePermissions} overrides={permissionOverrides} onChange={setPermissionOverrides} disabled={userForm.role === "admin"} />
+          </>}
           {editingUser && <Textarea label="Motivo da alteração" value={userForm.reason} onChange={(reason) => setUserForm({ ...userForm, reason })} required />}
           {protectedLastAdmin() && <span className="form-error">{LAST_ADMIN_MESSAGE}</span>}
           {error && <span className="form-error">{error}</span>}

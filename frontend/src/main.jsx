@@ -176,7 +176,7 @@ function App() {
   // O selo do sino precisa chegar antes do clique. Carregamos os alertas ao
   // entrar no painel e mantemos a mesma carga para a central quando ela abre.
   useEffect(() => {
-    if (!isAdminAuthenticated || isPlatform) {
+    if (!isAdminAuthenticated || isPlatform || normalizedSession?.user?.role === "tattoo") {
       setAlertsData({ count: 0, items: [] });
       return undefined;
     }
@@ -194,7 +194,7 @@ function App() {
       }
     })();
     return () => { active = false; };
-  }, [isAdminAuthenticated, isPlatform, normalizedSession?.user?.id]);
+  }, [isAdminAuthenticated, isPlatform, normalizedSession?.user?.id, normalizedSession?.user?.role]);
 
   const navigate = useCallback((nextPage, { replace = false, target = null } = {}) => {
     const destination = appPathForPage(nextPage);
@@ -346,6 +346,7 @@ function App() {
     : undefined;
   const ActivePage = appPageById(activePage)?.component;
   const activePageProps = {
+    tattoo: { user: normalizedSession.user },
     dashboard: { user: normalizedSession.user, setPage: navigate },
     agenda: { initialScreen: agendaTarget ? "settings" : "agenda", initialSettingsTab: agendaTarget, navigationTarget, onSettingsClosed: () => setAgendaTarget(null), features: planFeatures, onUpgrade: openProfessionalPlan, createSignal: quickCreate.page === "agenda" ? quickCreate.signal : 0 },
     services: { onNavigate: navigate },
@@ -426,6 +427,7 @@ function App() {
             <strong>{activePage === "dashboard" ? "Visão geral" : pageTitle(activePage)}</strong>
           </div>
           <div className="topbar-actions">
+            {normalizedSession.user?.role !== "tattoo" && <>
             <DropdownMenu.Root>
               <DropdownMenu.Trigger className="primary-button" aria-label="Criar novo registro"><Plus size={17} /> Novo</DropdownMenu.Trigger>
               <DropdownMenu.Portal>
@@ -462,6 +464,7 @@ function App() {
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
+            </>}
             <DropdownMenu.Root>
               <DropdownMenu.Trigger className="user-chip" title="Abrir menu da conta" aria-label="Abrir menu da conta">
                 <span className="user-avatar" aria-hidden="true"><UserRound size={18} /></span>

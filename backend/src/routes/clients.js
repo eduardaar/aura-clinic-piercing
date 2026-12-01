@@ -275,6 +275,7 @@ router.delete(
             id,
           ],
         );
+        await tx.run("UPDATE tattoo_clients SET notes='' WHERE client_id=?", [id]);
       } else {
         await tx.run("DELETE FROM clients WHERE id = ?", [id]);
       }

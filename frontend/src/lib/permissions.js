@@ -13,12 +13,12 @@ import { appPageById, INTERNAL_APP_PAGES } from "./appPages.js";
  * Papéis de usuário DA CLÍNICA. Espelha a coluna `users.role` no backend.
  * Papel desconhecido não é erro em runtime: cai no fallback de acesso mínimo
  * em `allowedPagesForRole`.
- * @typedef {"admin" | "reception" | "finance" | "piercer"} Role
+ * @typedef {"admin" | "reception" | "finance" | "piercer" | "tattoo"} Role
  */
 
 /**
  * Páginas do app autenticado.
- * @typedef {"dashboard" | "agenda" | "services" | "communications" | "catalog" | "products" | "inventory" | "consumables"
+ * @typedef {"dashboard" | "agenda" | "tattoo" | "services" | "communications" | "catalog" | "products" | "inventory" | "consumables"
  *   | "catalog-customization" | "sales" | "purchases" | "receivables" | "commissions" | "payables" | "suppliers" | "finance-categories" | "cost-centers" | "reports" | "client-center"
  *   | "clients" | "terms" | "postcare" | "admin" | "audit" | "integrations" | "support"
  *   | "manual" | "product-news" | "meu-plano" | "settings" | "onboarding"} Page
@@ -106,6 +106,7 @@ export function canAccessPage(role, page) {
   const actualRole = value && typeof value === "object" ? value.role : value;
   const definition = appPageById(page);
   if (!definition || definition.public) return false;
+  if (actualRole === "tattoo") return page === "tattoo" || page === "settings";
   const permissions = Array.isArray(definition.permission) ? definition.permission : definition.permission ? [definition.permission] : [];
   return permissions.length > 0
     ? permissions.some((permission) => can(role, permission))

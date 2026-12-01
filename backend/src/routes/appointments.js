@@ -338,6 +338,8 @@ router.post("/api/appointments", withFeature("agenda", async (req, res, db) => {
   }
   if (!(await requireWithinLimit(req, res, "appointments_month", db))) return;
   const body = normalizeAppointment(req.body);
+  const professional = await db.get("SELECT professional_category FROM professionals WHERE id = ?", [body.professional_id]);
+  if (professional?.professional_category === "tattoo") return res.status(409).json({ error: "Agende sessões de tatuagem pela área Tatuagem." });
   // Bloqueia horários já ocupados para o mesmo profissional.
   const conflict = await db.get(
     `SELECT id FROM appointments
@@ -494,6 +496,7 @@ router.post("/api/appointments/:id/complete", withFeature("agenda", async (req, 
   if (!authorizePermission(req, res, P.APPOINTMENTS_FINALIZE)) return;
   const before = await db.get("SELECT * FROM appointments WHERE id = ?", [req.params.id]);
   if (!before) return res.status(404).json({ error: "Agendamento não encontrado." });
+  if (before.tattoo_project_id) return res.status(409).json({ error: "Finalize esta sessão pela área Tatuagem." });
   if (before.status === "atendido" && !hasPermission(req.user, P.FINANCE_EDIT)) return res.status(403).json({ error: "Você não tem permissão para alterar um fechamento concluído." });
   if (before.status === "atendido" && !String(req.body.reason || "").trim()) return res.status(400).json({ error: "Informe o motivo da alteração financeira." });
   // Mesmo teto do serviço de fechamento: líquido ajustado menos sinal
@@ -550,6 +553,9 @@ router.post("/api/appointments/:id/complete", withFeature("agenda", async (req, 
 // obriga a registrar se o sinal foi retido, virou crédito ou saiu como reembolso.
 router.post("/api/appointments/:id/cancel", withFeature("agenda", async (req, res, db) => {
   if (!authorizePermission(req, res, P.APPOINTMENTS_CANCEL)) return;
+  if ((await db.get("SELECT tattoo_project_id FROM appointments WHERE id = ?", [req.params.id]))?.tattoo_project_id) {
+    return res.status(409).json({ error: "Cancele esta sessão pela área Tatuagem." });
+  }
   const resolution = String(req.body?.resolution || "");
   if (["client_credit", "manual_refund"].includes(resolution) && !authorizePermission(req, res, P.FINANCE_EDIT)) return;
   try {
@@ -571,6 +577,9 @@ router.post("/api/appointments/:id/cancel", withFeature("agenda", async (req, re
 
 router.post("/api/appointments/:id/apply-client-credit", withFeature("agenda", async (req, res, db) => {
   if (!authorizePermission(req, res, P.FINANCE_EDIT)) return;
+  if ((await db.get("SELECT tattoo_project_id FROM appointments WHERE id = ?", [req.params.id]))?.tattoo_project_id) {
+    return res.status(409).json({ error: "Gerencie os pagamentos desta sessão pela área Tatuagem." });
+  }
   try {
     res.json(await applyCreditToAppointment(db, req.params.id, req.body || {}, req.user?.id || null));
   } catch (error) {
@@ -602,6 +611,10 @@ router.patch("/api/appointments/:id", withFeature("agenda", async (req, res, db)
   }
   const appointment = await db.get("SELECT * FROM appointments WHERE id = ?", [req.params.id]);
   if (!appointment) return res.status(404).json({ error: "Agendamento não encontrado." });
+  if (appointment.tattoo_project_id) return res.status(409).json({ error: "Edite esta sessão pela área Tatuagem." });
+  if (req.body.professional_id && (await db.get("SELECT professional_category FROM professionals WHERE id = ?", [req.body.professional_id]))?.professional_category === "tattoo") {
+    return res.status(409).json({ error: "Agende sessões de tatuagem pela área Tatuagem." });
+  }
   // Marcar como atendido pelo PATCH faz a mesma finalização do /complete
   // (baixa de estoque, execução, comissão, fidelidade): exige a mesma
   // permissão de finalizar, além de editar. Um atendimento já fechado que
@@ -914,6 +927,9 @@ router.get("/api/appointments/:id/deletion-impact", withFeature("agenda", async 
 
 router.delete("/api/appointments/:id", withFeature("agenda", async (req, res, db) => {
   if (!authorizePermission(req, res, P.CLIENTS_DELETE)) return;
+  if ((await db.get("SELECT tattoo_project_id FROM appointments WHERE id = ?", [req.params.id]))?.tattoo_project_id) {
+    return res.status(409).json({ error: "Use o cancelamento na área Tatuagem para preservar o histórico da sessão." });
+  }
   if (req.body?.confirmation !== "EXCLUIR AGENDAMENTO") return res.status(400).json({ error: "Digite EXCLUIR AGENDAMENTO para confirmar." });
   const reason = String(req.body?.reason || "").trim();
   if (!reason) return res.status(400).json({ error: "Informe o motivo da exclusão." });

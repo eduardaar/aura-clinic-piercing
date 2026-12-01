@@ -436,7 +436,9 @@ export async function replaceProfessionalServices(db, serviceId, professionalIds
   const ids = Array.isArray(professionalIds) ? professionalIds : String(professionalIds || "").split(",");
   await db.run("DELETE FROM professional_services WHERE service_id = ?", [serviceId]);
   for (const id of ids.filter(Boolean)) {
-    await db.run("INSERT INTO professional_services (professional_id, service_id) VALUES (?, ?) ON CONFLICT (professional_id, service_id) DO NOTHING", [Number(id), Number(serviceId)]);
+    await db.run(`INSERT INTO professional_services (professional_id, service_id)
+      SELECT id, ? FROM professionals WHERE id = ? AND professional_category = 'piercer'
+      ON CONFLICT (professional_id, service_id) DO NOTHING`, [Number(serviceId), Number(id)]);
   }
 }
 

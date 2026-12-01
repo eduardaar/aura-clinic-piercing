@@ -48,7 +48,8 @@ async function attachServiceIds(db, professionals) {
 // Colunas cadastrais devolvidas pela API. Lista explícita (nunca `*`): o
 // percentual de comissão só sai para quem pode ver comissão, e coluna nova na
 // tabela não vaza sozinha.
-const PROFESSIONAL_COLUMNS = "id, name, specialty, active, photo_url, phone, email, whatsapp, notification_opt_in, calendar_color";
+const PROFESSIONAL_COLUMNS = "id, name, specialty, professional_category, active, photo_url, phone, email, whatsapp, notification_opt_in, calendar_color";
+const PROFESSIONAL_CATEGORIES = new Set(["piercer", "tattoo"]);
 
 // Comissão é dado financeiro do profissional: só quem vê (ou edita) a comissão
 // de toda a clínica recebe o percentual legado e o resumo das regras.
@@ -115,6 +116,10 @@ async function auditSnapshot(db, id) {
 router.get("/api/professionals", withFeature("procedures", async (req, res, db) => {
   const clauses = [];
   const params = [];
+  if (PROFESSIONAL_CATEGORIES.has(req.query.category)) {
+    clauses.push("professional_category = ?");
+    params.push(req.query.category);
+  }
   // `status` aqui é "active"/"inactive" (a coluna é o booleano active).
   if (req.query.status) {
     clauses.push("active = ?");
@@ -148,16 +153,18 @@ router.get("/api/professionals", withFeature("procedures", async (req, res, db) 
 router.post("/api/professionals", withFeature("procedures", async (req, res, db) => {
   if (!requireRole(req, res, ["admin"])) return;
   const { name, specialty, phone, email, calendar_color } = req.body;
+  const category = req.body.professional_category ?? "piercer";
+  if (!PROFESSIONAL_CATEGORIES.has(category)) return res.status(400).json({ error: "Categoria profissional inválida." });
   if (!name?.trim()) return res.status(400).json({ error: "Nome do profissional é obrigatório." });
   const whatsapp = normalizeWhatsappNumber(req.body.whatsapp || phone);
   // Cadastro, vínculos de serviço e auditoria na mesma transação: sem trilha
   // não há cadastro (e vice-versa).
   const id = await db.transaction(async (tx) => {
     const result = await tx.run(
-      "INSERT INTO professionals (name, specialty, phone, email, whatsapp, notification_opt_in, calendar_color, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
-      [name.trim(), specialty || "", phone || "", email || "", whatsapp, boolNumber(req.body.notification_opt_in ?? true), calendar_color || "#C8A96A", req.body.active === false ? 0 : 1]
+      "INSERT INTO professionals (name, specialty, professional_category, phone, email, whatsapp, notification_opt_in, calendar_color, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+      [name.trim(), specialty || "", category, phone || "", email || "", whatsapp, boolNumber(req.body.notification_opt_in ?? true), calendar_color || "#C8A96A", req.body.active === false ? 0 : 1]
     );
-    await replaceProfessionalServices(tx, result.returnedId, req.body.service_ids || []);
+    if (category === "piercer") await replaceProfessionalServices(tx, result.returnedId, req.body.service_ids || []);
     await recordAudit(tx, {
       req, module: "professionals", action: "create", entityType: "professional", entityId: result.returnedId,
       after: await auditSnapshot(tx, result.returnedId)
@@ -172,14 +179,23 @@ router.patch("/api/professionals/:id", withFeature("procedures", async (req, res
   if (!professionalIdParam(req.params.id)) return res.status(404).json({ error: "Profissional não encontrado." });
   const professional = await db.get("SELECT * FROM professionals WHERE id = ?", [req.params.id]);
   if (!professional) return res.status(404).json({ error: "Profissional não encontrado." });
+  const category = req.body.professional_category ?? professional.professional_category;
+  if (!PROFESSIONAL_CATEGORIES.has(category)) return res.status(400).json({ error: "Categoria profissional inválida." });
+  if (category !== professional.professional_category && await db.get(
+    `SELECT id FROM appointments WHERE professional_id = ?
+     UNION ALL SELECT id FROM users WHERE professional_id = ?
+     UNION ALL SELECT client_id FROM tattoo_clients WHERE professional_id = ? LIMIT 1`,
+    [req.params.id, req.params.id, req.params.id]
+  )) return res.status(409).json({ error: "Este profissional já tem vínculos ou histórico. Crie outro cadastro para mudar de modalidade." });
   // Alteração e trilha de auditoria (antes/depois) na mesma transação.
   await db.transaction(async (tx) => {
     const before = await auditSnapshot(tx, req.params.id);
     await tx.run(
-      "UPDATE professionals SET name = ?, specialty = ?, phone = ?, email = ?, whatsapp = ?, notification_opt_in = ?, calendar_color = ?, active = ? WHERE id = ?",
+      "UPDATE professionals SET name = ?, specialty = ?, professional_category = ?, phone = ?, email = ?, whatsapp = ?, notification_opt_in = ?, calendar_color = ?, active = ? WHERE id = ?",
       [
         req.body.name?.trim() || professional.name,
         req.body.specialty ?? professional.specialty,
+        category,
         req.body.phone ?? professional.phone ?? "",
         req.body.email ?? professional.email ?? "",
         normalizeWhatsappNumber(req.body.whatsapp ?? req.body.phone ?? professional.whatsapp ?? professional.phone ?? ""),
@@ -189,7 +205,8 @@ router.patch("/api/professionals/:id", withFeature("procedures", async (req, res
         req.params.id
       ]
     );
-    if (req.body.service_ids) await replaceProfessionalServices(tx, req.params.id, req.body.service_ids);
+    if (category === "tattoo") await replaceProfessionalServices(tx, req.params.id);
+    else if (req.body.service_ids) await replaceProfessionalServices(tx, req.params.id, req.body.service_ids);
     const after = await auditSnapshot(tx, req.params.id);
     if (JSON.stringify(before) !== JSON.stringify(after)) {
       await recordAudit(tx, {
@@ -220,8 +237,9 @@ router.delete("/api/professionals/:id", withFeature("procedures", async (req, re
             + (SELECT COUNT(*) FROM schedule_blocks WHERE professional_id = ?)
             + (SELECT COUNT(*) FROM notification_queue WHERE professional_id = ?)
             + (SELECT COUNT(*) FROM service_executions WHERE professional_id = ?)
-            + (SELECT COUNT(*) FROM commission_entries WHERE professional_id = ?) AS count`,
-      Array(5).fill(professionalId)
+            + (SELECT COUNT(*) FROM commission_entries WHERE professional_id = ?)
+            + (SELECT COUNT(*) FROM tattoo_clients WHERE professional_id = ?) AS count`,
+      Array(6).fill(professionalId)
     );
     const archived = Number(linked.count) > 0;
     if (archived) {

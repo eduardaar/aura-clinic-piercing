@@ -4,6 +4,7 @@ import { ROLE_PERMISSIONS } from "../config/roles.js";
 export function hasPermission(user, permission) {
   if (!user || !PERMISSION_SET.has(permission)) return false;
   if (user.role === "admin") return true;
+  if (user.role === "tattoo") return false;
   const denied = new Set(user.denied_permissions || []);
   if (denied.has(permission)) return false;
   const basePermissions = Array.isArray(user.profile_permissions)
@@ -20,6 +21,7 @@ export function hasPermission(user, permission) {
 export function effectivePermissions(user) {
   if (!user) return [];
   if (user.role === "admin") return ["*"];
+  if (user.role === "tattoo") return [];
   const denied = new Set(user.denied_permissions || []);
   const base = Array.isArray(user.profile_permissions) ? user.profile_permissions : (ROLE_PERMISSIONS[user.role] || []);
   return [...new Set([...base, ...(user.granted_permissions || [])])]

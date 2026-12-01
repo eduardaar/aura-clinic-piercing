@@ -233,6 +233,7 @@ export function roleLabel(role) {
   return {
     admin: "Administrador Geral",
     piercer: "Body Piercer",
+    tattoo: "Tatuador",
     reception: "Recepção",
     finance: "Financeiro"
   }[role] || "Administrador Geral";

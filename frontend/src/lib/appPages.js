@@ -38,6 +38,11 @@ export const APP_PAGES = Object.freeze([
     component: lazyNamed(() => import("../features/agenda/Agenda"), "AgendaWorkspace")
   },
   {
+    id: "tattoo", path: "/app/tatuagem", title: "Tatuagem", group: "Atendimento", icon: Calendar, menu: true, menuRank: 1,
+    roleRank: { admin: 27, tattoo: 0 },
+    component: lazyNamed(() => import("../features/tattoo/TattooWorkspace"), "TattooWorkspace")
+  },
+  {
     id: "services", path: "/app/servicos", title: "Procedimentos da Agenda", group: null, icon: Sparkles, menu: false, menuRank: 1,
     roleRank: { admin: 2, reception: 1, piercer: 1 }, feature: "procedures",
     component: lazyNamed(() => import("../features/services/Services"), "ServicesWorkspace")
@@ -200,7 +205,7 @@ export const APP_PAGES = Object.freeze([
   },
   {
     id: "settings", path: "/app/configuracoes", title: "Dados e preferências", menuTitle: "Configurações", group: "Configurações", icon: Sparkles, menu: true, menuRank: 0,
-    roleRank: { admin: 26, reception: 10, finance: 8, piercer: 11 }, permission: "settings.view",
+    roleRank: { admin: 26, reception: 10, finance: 8, piercer: 11, tattoo: 1 }, permission: "settings.view",
     component: lazyNamed(() => import("../features/settings/Settings"), "Settings")
   },
 

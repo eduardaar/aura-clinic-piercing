@@ -44,7 +44,7 @@ function findReplacementCharacter(value, path = "corpo") {
   return null;
 }
 
-export const withDb = (handler) => async (req, res) => {
+export const withDb = (handler, { tattoo = false } = {}) => async (req, res) => {
   const originalJson = res.json.bind(res);
   res.json = (payload) => originalJson(normalizeDbValue(payload));
 
@@ -82,6 +82,9 @@ export const withDb = (handler) => async (req, res) => {
     if (requiresAuth(req)) {
       const user = await authenticateRequest(req, db);
       if (!user) return res.status(401).json({ error: "Sessão inválida ou expirada." });
+      if (user.role === "tattoo" && !tattoo) {
+        return res.status(403).json({ error: "Este recurso não está disponível para tatuadores." });
+      }
       req.user = await hydrateUserPermissions(db, user);
     }
     await handler(req, res, db);

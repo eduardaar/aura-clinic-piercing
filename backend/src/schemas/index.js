@@ -35,7 +35,7 @@ export const loginSchema = z
   .passthrough();
 
 // ---------- Usuários ----------
-const USER_ROLES = ["admin", "piercer", "reception", "finance"];
+const USER_ROLES = ["admin", "piercer", "tattoo", "reception", "finance"];
 const optionalReferenceId = z.preprocess(
   (value) => value === "" || value === null ? null : value,
   z.coerce.number().int().positive().nullable().optional()

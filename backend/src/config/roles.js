@@ -2,6 +2,7 @@ import { P } from "./permissions.js";
 
 export const ROLE_PERMISSIONS = Object.freeze({
   admin: Object.freeze(["*"]),
+  tattoo: Object.freeze([]),
   piercer: Object.freeze([
     P.DASHBOARD_VIEW, P.APPOINTMENTS_VIEW, P.APPOINTMENTS_CREATE, P.APPOINTMENTS_EDIT, P.APPOINTMENTS_RESCHEDULE,
     P.APPOINTMENTS_CANCEL, P.APPOINTMENTS_REVIEW, P.APPOINTMENTS_FINALIZE, P.APPOINTMENTS_APPLY_DISCOUNT,

@@ -1,0 +1,23 @@
+@layer telas {
+  .tattoo-workspace { min-width: 0; }
+  .tattoo-workspace h2 { margin: 0 0 12px; font-size: 1.14rem; }
+  .tattoo-inline, .tattoo-weekdays { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+  .tattoo-inline > strong { align-self: center; }
+  .tattoo-metrics, .tattoo-columns { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr)); }
+  .tattoo-metrics > .panel { display: grid; gap: 6px; }
+  .tattoo-metrics strong { font-size: 1.4rem; }
+  .tattoo-list { list-style: none; margin: 0; padding: 0; }
+  .tattoo-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; }
+  .tattoo-list li + li { border-top: 1px solid var(--border, #e6ded4); }
+  .tattoo-list button { display: block; text-align: left; white-space: normal; min-width: 0; overflow-wrap: anywhere; }
+  .tattoo-list small { display: block; font-size: .86em; }
+  .tattoo-calendar button.calendar-event, .tattoo-workspace .daily-calendar button.calendar-event { width: 100%; text-align: left; }
+  .tattoo-notes { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .tattoo-mobile-calendar { display: none; }
+  @media (max-width: 720px) {
+    .tattoo-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tattoo-metrics strong { font-size: 1.16rem; }
+    .tattoo-calendar { display: none; }
+    .tattoo-mobile-calendar { display: block; }
+  }
+}

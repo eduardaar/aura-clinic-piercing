@@ -172,7 +172,7 @@ router.post("/api/auth/logout", withDb(async (req, res, db) => {
   await revokeClinicSession(db, req.user?.session_id || "", req.user.id);
   clearRefreshCookie(res);
   res.json({ ok: true });
-}));
+}, { tattoo: true }));
 
 router.get("/api/account/sessions", withDb(async (req, res, db) => {
   const sessions = await db.all(
@@ -184,7 +184,7 @@ router.get("/api/account/sessions", withDb(async (req, res, db) => {
     [req.user.session_id || "", req.user.id]
   );
   res.json({ sessions });
-}));
+}, { tattoo: true }));
 
 router.delete("/api/account/sessions/:id", withDb(async (req, res, db) => {
   const target = String(req.params.id || "");
@@ -193,7 +193,7 @@ router.delete("/api/account/sessions/:id", withDb(async (req, res, db) => {
   if (!revoked) return res.status(404).json({ error: "Sessão não encontrada." });
   if (target === req.user.session_id) clearRefreshCookie(res);
   res.json({ ok: true });
-}));
+}, { tattoo: true }));
 
 router.post("/api/account/sessions/revoke-all", withDb(async (req, res, db) => {
   // Incrementar a versão protege também contra uma corrida entre a listagem e
@@ -202,7 +202,7 @@ router.post("/api/account/sessions/revoke-all", withDb(async (req, res, db) => {
   await db.run("UPDATE user_sessions SET revoked_at = now() WHERE user_id = ? AND revoked_at IS NULL", [req.user.id]);
   clearRefreshCookie(res);
   res.json({ ok: true });
-}));
+}, { tattoo: true }));
 
 router.get("/api/account/mfa", withDb(async (req, res, db) => {
   if (!requireRole(req, res, ["admin"])) return;

@@ -1,0 +1,208 @@
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { createTenant, deleteTenant, loginTenant, platformLogin, req } from "./helpers.mjs";
+import { localDate } from "../src/services/utils.js";
+
+const tenants = [];
+const password = "SenhaTattooTeste123";
+let platformToken;
+let clinic, otherClinic, admin, piercer, artist, colleague, artistId, colleagueId, clientId, sessionId, projectId;
+const date = "2031-03-10";
+
+async function expect(path, token, status, method = "GET", body, tenant) {
+  const response = await req(path, { token, method, body, tenant });
+  assert.equal(response.status, status, `${method} ${path}: ${JSON.stringify(response.json)}`);
+  return response.json;
+}
+
+async function createAccount(token, clinicSlug, role, professionalId, name) {
+  const email = `${name}@example.test`;
+  await expect("/users", token, 201, "POST", { name, email, password, role, professional_id: professionalId });
+  return (await loginTenant(clinicSlug, email, password)).token;
+}
+
+before(async () => {
+  platformToken = await platformLogin();
+  clinic = await createTenant("qa-tattoo");
+  tenants.push(clinic);
+  otherClinic = await createTenant("qa-tattoo-other");
+  tenants.push(otherClinic);
+  admin = (await loginTenant(clinic.slug, clinic.adminEmail, clinic.adminPassword)).token;
+});
+
+after(async () => {
+  for (const tenant of tenants) await deleteTenant(platformToken, tenant.tenant.id, tenant.slug);
+});
+
+test("admin cadastra e vincula o tatuador; piercing mantém a categoria e as rotas", async () => {
+  const existing = await expect("/professionals", admin, 201, "POST", { name: "Piercer QA" });
+  assert.equal(existing.professional_category, "piercer");
+  const professional = await expect("/professionals", admin, 201, "POST", {
+    name: "Artista A",
+    professional_category: "tattoo",
+  });
+  artistId = professional.id;
+  colleagueId = (
+    await expect("/professionals", admin, 201, "POST", { name: "Artista B", professional_category: "tattoo" })
+  ).id;
+  await expect("/users", admin, 400, "POST", {
+    name: "Vínculo errado",
+    email: "wrong@example.test",
+    password,
+    role: "tattoo",
+    professional_id: existing.id,
+  });
+  piercer = await createAccount(admin, clinic.slug, "piercer", existing.id, "piercer");
+  artist = await createAccount(admin, clinic.slug, "tattoo", artistId, "artist");
+  colleague = await createAccount(admin, clinic.slug, "tattoo", colleagueId, "colleague");
+  await expect("/appointments", piercer, 200);
+  await expect("/jewelry", piercer, 200);
+  await expect("/tattoo/overview", piercer, 403);
+  for (const path of [
+    "/appointments",
+    "/dashboard",
+    "/clients",
+    "/finance/ledger",
+    "/professionals",
+    "/users",
+    "/jewelry",
+    "/schedule-blocks",
+  ]) {
+    await expect(path, artist, 403);
+  }
+  await expect("/account/sessions", artist, 200);
+  await expect("/tattoo/overview", artist, 403, "GET", undefined, otherClinic.slug);
+  const overview = await expect(`/tattoo/overview?professional_id=${colleagueId}`, artist, 200);
+  assert.equal(overview.professional.id, artistId);
+});
+
+test("reutiliza cliente da clínica, limita o histórico, agenda sessões e recusa sobreposição", async () => {
+  const client = await expect("/clients", admin, 201, "POST", {
+    full_name: "Cliente compartilhada",
+    whatsapp: "11911112222",
+    notes: "Nota interna da clínica",
+  });
+  clientId = client.id;
+  const lookup = await expect("/tattoo/clients/lookup", artist, 200, "POST", { phone: "(11) 91111-2222" });
+  assert.equal(lookup.client.id, clientId);
+  assert.equal(lookup.client.notes, undefined);
+  await expect(`/tattoo/clients/${clientId}`, artist, 404);
+  const shared = await expect("/tattoo/clients", artist, 201, "POST", {
+    phone: "5511911112222",
+    notes: "Nota da tatuagem",
+  });
+  assert.equal(shared.id, clientId);
+  const newClient = await expect("/tattoo/clients", artist, 201, "POST", {
+    phone: "11911113333",
+    full_name: "Cliente nova",
+    email: "paciente@example.test",
+    birth_date: "1997-08-31",
+  });
+  assert.notEqual(newClient.id, clientId);
+  await expect(`/tattoo/clients/${clientId}`, colleague, 404);
+  const body = {
+    client_id: clientId,
+    project_name: "Floral",
+    procedure: "Tatuagem",
+    description: "Primeira sessão",
+    piercing_region: "Antebraço",
+    appointment_date: date,
+    appointment_time: "09:00",
+    duration_minutes: 180,
+    total_value: 450,
+    deposit_value: 100,
+    deposit_method: "Pix",
+  };
+  const appointment = await expect("/tattoo/sessions", artist, 201, "POST", body);
+  sessionId = appointment.id;
+  await expect("/tattoo/sessions", artist, 409, "POST", { ...body, appointment_time: "10:30" });
+  const agenda = await expect(`/tattoo/agenda?from=${date}&to=${date}`, artist, 200);
+  assert.equal(agenda.items[0].remaining_value, 350);
+  projectId = agenda.items[0].tattoo_project_id;
+  const other = await expect("/tattoo/sessions", artist, 201, "POST", {
+    ...body,
+    project_id: projectId,
+    description: "Segunda sessão",
+    appointment_time: "14:00",
+    deposit_value: 0,
+  });
+  await expect(`/tattoo/sessions/${other.id}`, artist, 200, "PATCH", {
+    appointment_time: "14:30",
+    duration_minutes: 90,
+  });
+  await expect(`/tattoo/sessions/${other.id}/cancel`, artist, 200, "POST", {
+    resolution: "no_payment",
+    reason: "Cliente reagendará",
+  });
+  await expect(`/tattoo/sessions/${sessionId}`, colleague, 404, "PATCH", { notes: "Não deve ser salvo" });
+  await expect(`/appointments/${sessionId}/complete`, admin, 409, "POST", {});
+  const profile = await expect(`/tattoo/clients/${clientId}`, artist, 200);
+  assert.equal(profile.client.notes, "Nota da tatuagem");
+  assert.equal(profile.projects.length, 1);
+  assert.equal(profile.sessions.length, 2);
+});
+
+test("bloqueia horários próprios e prepara ficha de tatuagem sem copiar o formulário de piercing", async () => {
+  await expect("/tattoo/hours", artist, 200, "PUT", { weekdays: [1, 2], start: "09:00", end: "18:00" });
+  const block = await expect("/tattoo/blocks", artist, 201, "POST", {
+    date,
+    start: "12:00",
+    end: "13:00",
+    reason: "Almoço",
+  });
+  await expect(`/tattoo/blocks/${block.id}`, colleague, 404, "DELETE");
+  await expect(`/tattoo/sessions/${sessionId}`, artist, 409, "PATCH", { appointment_time: "12:15" });
+  const path = `/tattoo/sessions/${sessionId}/anamnesis`;
+  assert.equal((await expect(path, artist, 200)).exists, false);
+  assert.equal((await expect(path, artist, 201, "POST", {})).template_available, false);
+  assert.equal((await expect(path, artist, 200)).exists, true);
+  await expect(path, colleague, 404);
+  await expect(`/tattoo/blocks/${block.id}`, artist, 200, "DELETE");
+});
+
+test("conclui sem estoque e baixa o saldo em pagamentos parciais rastreáveis", async () => {
+  const execution = await expect(`/tattoo/sessions/${sessionId}/complete`, artist, 200, "POST", {
+    amount: 150,
+    method: "Dinheiro",
+    executed_minutes: 155,
+  });
+  const record = await expect(`/service-executions/${execution.id}`, admin, 200);
+  assert.equal(record.product_subtotal, 0);
+  assert.ok(record.items.every((item) => item.item_type === "service"));
+  const path = `/tattoo/sessions/${sessionId}/payments`;
+  await expect(path, colleague, 404, "POST", { amount: 100, method: "Pix", key: "payment-colleague" });
+  const first = { amount: 75, method: "Pix", key: "payment-first" };
+  await expect(path, artist, 200, "POST", first);
+  await expect(path, artist, 200, "POST", first);
+  await expect(path, artist, 200, "POST", { amount: 125, method: "Dinheiro", key: "payment-second" });
+  await expect(path, artist, 400, "POST", { amount: 1, method: "Pix", key: "payment-too-much" });
+  const profile = await expect(`/tattoo/clients/${clientId}`, artist, 200);
+  const completed = profile.sessions.find((item) => item.id === sessionId);
+  assert.deepEqual(
+    [completed.status, completed.tattoo_executed_minutes, completed.remaining_value],
+    ["atendido", 155, 0],
+  );
+  assert.equal(profile.payments.length, 4);
+  assert.equal(
+    profile.payments.reduce((sum, item) => sum + item.amount, 0),
+    450,
+  );
+  const finance = await expect(`/tattoo/finance?from=${localDate()}&to=${localDate()}`, artist, 200);
+  assert.equal(finance.summary.received, 450);
+  assert.equal((await expect("/tattoo/overview", artist, 200)).stats.revenue, 450);
+});
+
+test("mesclagem administrativa preserva projetos e vínculo do cliente", async () => {
+  const target = await expect("/clients", admin, 201, "POST", {
+    full_name: "Cadastro destino",
+    whatsapp: "11911114444",
+  });
+  await expect(`/clients/${clientId}/merge`, admin, 200, "POST", {
+    target_client_id: target.id,
+    reason: "Consolidação do cadastro",
+    confirmation: "MESCLAR CLIENTES",
+  });
+  const profile = await expect(`/tattoo/clients/${target.id}`, artist, 200);
+  assert.equal(profile.projects[0].id, projectId);
+  assert.equal(profile.sessions.length, 2);
+});

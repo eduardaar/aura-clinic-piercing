@@ -314,6 +314,7 @@ export function defaultProfessionalForm() {
   return {
     name: "",
     specialty: "",
+    professional_category: "piercer",
     phone: "",
     whatsapp: "",
     email: "",

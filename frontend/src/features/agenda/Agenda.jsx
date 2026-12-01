@@ -1189,7 +1189,7 @@ function ServiceExecutionDetail({ executionId, onClose }) {
   );
 }
 
-export function GoogleLikeCalendar({ days, mode, refresh, onSelect, onEmptySlot }) {
+export function GoogleLikeCalendar({ days, mode, refresh = undefined, onSelect = undefined, onEmptySlot, renderEvent = null }) {
   return (
     <div className={`google-calendar ${mode === "semanal" ? "week-view" : ""}`}>
       {["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"].map((day) => (
@@ -1203,7 +1203,7 @@ export function GoogleLikeCalendar({ days, mode, refresh, onSelect, onEmptySlot 
           </header>
           <div className="calendar-events">
             {asArray(day.items).map((item) => (
-              <CalendarEvent item={item} key={item.id} refresh={refresh} onSelect={onSelect} />))}
+              renderEvent ? renderEvent(item) : <CalendarEvent item={item} key={item.id} refresh={refresh} onSelect={onSelect} />))}
           </div>
         </article>
       ))}
@@ -1211,7 +1211,7 @@ export function GoogleLikeCalendar({ days, mode, refresh, onSelect, onEmptySlot 
   );
 }
 
-export function DailyAgenda({ day, refresh, onSelect, onEmptySlot }) {
+export function DailyAgenda({ day, refresh = undefined, onSelect = undefined, onEmptySlot, renderEvent = null }) {
   const slots = buildTimeSlots(day.items);
   return (
     <div className="daily-calendar">
@@ -1223,7 +1223,7 @@ export function DailyAgenda({ day, refresh, onSelect, onEmptySlot }) {
         <div className="time-slot" key={slot.hour} onClick={() => onEmptySlot?.({ appointment_date: dateKey(day.date), appointment_time: slot.hour })}>
           <span>{slot.hour}</span>
           <div>{asArray(slot.items).map((item) => (
-              <CalendarEvent item={item} key={item.id} refresh={refresh} onSelect={onSelect} />))}</div>
+              renderEvent ? renderEvent(item) : <CalendarEvent item={item} key={item.id} refresh={refresh} onSelect={onSelect} />))}</div>
         </div>
       ))}
     </div>
@@ -2308,6 +2308,7 @@ export function BookingAdmin({ onBack, initialTab, features = [], onUpgrade }) {
       ...defaultProfessionalForm(),
       name: professional.name || "",
       specialty: professional.specialty || "",
+      professional_category: professional.professional_category || "piercer",
       phone: professional.phone || "",
       whatsapp: professional.whatsapp || professional.phone || "",
       email: professional.email || "",
@@ -2509,6 +2510,7 @@ export function BookingAdmin({ onBack, initialTab, features = [], onUpgrade }) {
             columns={[
               { key: "name", label: "Nome" },
               { key: "specialty", label: "Especialidade", value: (professional) => professional.specialty || "Body Piercer", render: (professional) => professional.specialty || "Body Piercer" },
+              { key: "professional_category", label: "Categoria", value: (professional) => professional.professional_category === "tattoo" ? "Tatuador" : "Body Piercer" },
               { key: "phone", label: "Contato", value: (professional) => [professional.phone, professional.email].filter(Boolean).join(" · ") || "Sem contato", render: (professional) => [professional.phone, professional.email].filter(Boolean).join(" · ") || "Sem contato" },
               { key: "service_ids", label: "Serviços", value: (professional) => asArray(professional.service_ids).length, render: (professional) => asArray(professional.service_ids).length ? `${asArray(professional.service_ids).length} serviço(s)` : "Sem vínculo" },
               ...(canSeeCommission ? [{
@@ -2552,6 +2554,10 @@ export function BookingAdmin({ onBack, initialTab, features = [], onUpgrade }) {
               <div className="form-grid">
                 <Input label="Nome" value={professionalForm.name} onChange={(value) => setProfessionalForm({ ...professionalForm, name: value })} required />
                 <Input label="Especialidade" value={professionalForm.specialty} onChange={(value) => setProfessionalForm({ ...professionalForm, specialty: value })} />
+                <Select label="Categoria profissional" value={professionalForm.professional_category} onChange={(value) => setProfessionalForm({ ...professionalForm, professional_category: value })}>
+                  <option value="piercer">Body Piercer</option>
+                  <option value="tattoo">Tatuador</option>
+                </Select>
                 <Input label="Telefone" value={professionalForm.phone} onChange={(value) => setProfessionalForm({ ...professionalForm, phone: value })} />
                 <Input label="WhatsApp profissional" value={professionalForm.whatsapp} onChange={(value) => setProfessionalForm({ ...professionalForm, whatsapp: value })} />
                 <Input type="email" label="E-mail" value={professionalForm.email} onChange={(value) => setProfessionalForm({ ...professionalForm, email: value })} />
@@ -2559,7 +2565,7 @@ export function BookingAdmin({ onBack, initialTab, features = [], onUpgrade }) {
               </div>
               <Switch label="Profissional ativo" checked={professionalForm.active} onChange={(value) => setProfessionalForm({ ...professionalForm, active: value })} />
               <Switch label="Receber notificações automáticas" checked={professionalForm.notification_opt_in} onChange={(value) => setProfessionalForm({ ...professionalForm, notification_opt_in: value })} />
-              <div className="form-section">
+              {professionalForm.professional_category !== "tattoo" && <div className="form-section">
                 <h3>Serviços que realiza</h3>
                 <div className="toggle-grid">
                   {safeServices.map((service) => (
@@ -2571,7 +2577,7 @@ export function BookingAdmin({ onBack, initialTab, features = [], onUpgrade }) {
                     />
                   ))}
                 </div>
-              </div>
+              </div>}
               {professionalError && <span className="form-error">{professionalError}</span>}
               {professionalNotice && (
                 <p className="field-hint" role="status">{professionalNotice}</p>
@@ -2580,9 +2586,9 @@ export function BookingAdmin({ onBack, initialTab, features = [], onUpgrade }) {
             {/* Fora do <form> do profissional: as regras têm salvamento próprio
                 (PUT /professionals/:id/commission-rules) e histórico. */}
             {/* Permissão e plano são tratados pelo próprio componente (aviso no lugar). */}
-            <div className="form-section">
+            {professionalForm.professional_category !== "tattoo" && <div className="form-section">
               <ProfessionalCommissionRules professionalId={editingProfessionalId} services={safeServices} features={features} onUpgrade={onUpgrade} onDirtyChange={setCommissionDirty} />
-            </div>
+            </div>}
           </Modal>
         </div>
       )}
