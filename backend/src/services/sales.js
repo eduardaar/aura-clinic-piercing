@@ -12,6 +12,7 @@ import { calculateOperationTotals } from "./finance.js";
 import { recordAudit } from "./audit.js";
 import { hasPermission } from "./permissionService.js";
 import { P } from "../config/permissions.js";
+import { pricePublicPromotion, recordPromotionUses } from "./promotions.js";
 import {
   installmentMoneyCents,
   normalizeExplicitInstallments,
@@ -23,20 +24,26 @@ import {
 } from "./receivables.js";
 
 export class SalesOrderValidationError extends Error {
-  constructor(message, status = 400) {
+  constructor(message, status = 400, priceQuote = null) {
     super(message);
     this.status = status;
+    this.priceQuote = priceQuote;
   }
 }
 
 async function authoritativePublicItems(db, submitted) {
   const items = [];
+  const requestedByVariant = new Map();
   for (const raw of submitted) {
     const productId = Number(raw.product_id || 0);
     let variantId = Number(raw.product_variant_id || 0) || null;
     const quantity = Number(raw.quantity || 0);
-    if (!Number.isInteger(quantity) || quantity < 1) throw new SalesOrderValidationError("Quantidade inválida.");
-    const product = await db.get("SELECT id,name,category,sale_value,status,is_catalog_active,is_published,virtual_store_active,can_sell,can_publish,track_stock FROM jewelry_inventory WHERE id=?", [productId]);
+    if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > MAX_ITEM_QUANTITY)
+      throw new SalesOrderValidationError("Quantidade inválida.");
+    if (!Number.isSafeInteger(productId) || productId < 1 || productId > MAX_ITEM_QUANTITY ||
+        (raw.product_variant_id && (!Number.isSafeInteger(variantId) || variantId < 1 || variantId > MAX_ITEM_QUANTITY)))
+      throw new SalesOrderValidationError("Produto ou variação inválida.");
+    const product = await db.get("SELECT id,name,category,material,color,stone,sale_value,status,is_catalog_active,is_published,virtual_store_active,can_sell,can_publish,track_stock FROM jewelry_inventory WHERE id=?", [productId]);
     if (!product || !product.can_sell || !product.can_publish || Number(product.is_catalog_active) !== 1 || Number(product.is_published) !== 1 || Number(product.virtual_store_active) !== 1 || product.status === "arquivado") {
       throw new SalesOrderValidationError("Produto indisponível.", 409);
     }
@@ -47,22 +54,28 @@ async function authoritativePublicItems(db, submitted) {
       else if (variants.length > 1) throw new SalesOrderValidationError("Selecione a variação do produto.");
     }
     const variant = variantId
-      ? await db.get("SELECT id,jewelry_id,variation_name,sale_value,quantity,is_active,status FROM jewelry_variants WHERE id=? AND jewelry_id=?", [variantId, productId])
+      ? await db.get("SELECT id,jewelry_id,variation_name,material,color,sale_value,quantity,is_active,status FROM jewelry_variants WHERE id=? AND jewelry_id=?", [variantId, productId])
       : null;
     if (variantId && (!variant || Number(variant.is_active) !== 1 || variant.status === "esgotado")) {
       throw new SalesOrderValidationError("Variação indisponível.", 409);
     }
     if (product.track_stock) {
+      const stockKey = `${productId}:${variantId || 0}`;
+      const requested = (requestedByVariant.get(stockKey) || 0) + quantity;
       const available = await availableStock(db, productId, variantId);
-      if (available === null || available < quantity) throw new SalesOrderValidationError("Estoque insuficiente para este item.", 409);
+      if (available === null || available < requested) throw new SalesOrderValidationError("Estoque insuficiente para este item.", 409);
+      requestedByVariant.set(stockKey, requested);
     }
-    const unitPrice = Number(variant?.sale_value || product.sale_value || 0);
+    const unitPrice = Number(variant?.sale_value ?? product.sale_value ?? 0);
     items.push({
       ...raw,
       product_id: productId,
       product_variant_id: variantId,
       item_name: variant?.variation_name ? `${product.name} - ${variant.variation_name}` : product.name,
       category: product.category,
+      color: variant?.color || product.color,
+      material: variant?.material || product.material,
+      stone: product.stone,
       quantity,
       unit_price: unitPrice
     });
@@ -317,8 +330,19 @@ export function assertSalesPricingPermissions(user, body = {}, manual = parseMan
 // Itens prontos para precificar: venda pública usa o preço do banco; venda
 // interna valida e normaliza o que a equipe digitou.
 async function prepareSalesOrderItems(db, body, publicOrder) {
+  if (publicOrder) {
+    const submitted = Array.isArray(body.items) ? body.items : [];
+    if (submitted.length > 100) throw new SalesOrderValidationError("O pedido pode ter até 100 itens.");
+    return authoritativePublicItems(db, submitted.map((item) => ({
+      item_type: item?.item_type || "produto",
+      service_id: item?.service_id || null,
+      product_id: item?.product_id,
+      product_variant_id: item?.product_variant_id || item?.variation_id,
+      quantity: item?.quantity ?? 1,
+      notes: String(item?.notes || item?.customer_notes || ""),
+    })));
+  }
   const submittedItems = normalizeSalesOrderItems(body.items || []);
-  if (publicOrder) return authoritativePublicItems(db, submittedItems);
   const validated = validatedInternalItems(body.items || []);
   return submittedItems.map((item, index) => ({
     ...item,
@@ -353,15 +377,14 @@ async function withProductCategories(db, items) {
 // O desconto TOTAL é rateado entre os itens proporcionalmente ao bruto de cada
 // um (maior resto), e a soma do rateio é exatamente o desconto.
 //
-// Promoções NÃO entram aqui: a venda nunca as aplicou, e a tela deixa de
-// exibi-las como desconto (a cotação oficial é esta função).
 export async function priceSalesOrder(db, {
   items = [],
   couponCode = "",
   clientId = null,
   manualDiscount = { valueCents: null, percentHundredths: null, reason: "", requested: false },
   lockCoupon = false,
-  excludeSalesOrderId = null
+  excludeSalesOrderId = null,
+  publicOrder = false,
 } = {}) {
   const pricedItems = await withProductCategories(db, items);
   const grossByItem = pricedItems.map(salesItemGrossCents);
@@ -373,7 +396,19 @@ export async function priceSalesOrder(db, {
   let couponQuote = null;
   let couponCents = 0;
   const code = String(couponCode || "").trim();
-  if (code) {
+  const publicPrice = publicOrder ? await pricePublicPromotion(db, {
+    items: pricedItems, couponCode: code, clientId, forUpdate: lockCoupon,
+  }) : null;
+  if (publicPrice) {
+    if (!publicPrice.valid) throw new SalesOrderValidationError(publicPrice.error);
+    couponCents = Math.round(publicPrice.coupon_discount * 100);
+    if (publicPrice.coupon) {
+      couponQuote = {
+        valid: true, coupon: publicPrice.coupon, original_amount: publicPrice.original_amount - publicPrice.promotion_discount,
+        discount_amount: publicPrice.coupon_discount, final_amount: publicPrice.final_amount,
+      };
+    }
+  } else if (code) {
     couponQuote = await validateCoupon(db, code, {
       amount: fromCents(subtotalCents),
       client_id: clientId || null,
@@ -388,12 +423,15 @@ export async function priceSalesOrder(db, {
     : manualDiscount?.percentHundredths
       ? percentOfCents(subtotalCents - couponCents, manualDiscount.percentHundredths)
       : 0;
-  const discountCents = couponCents + manualCents;
+  const promotionCents = Math.round(Number(publicPrice?.promotion_discount || 0) * 100);
+  const discountCents = couponCents + manualCents + promotionCents;
   if (discountCents > subtotalCents) {
     throw new SalesOrderValidationError("O desconto não pode ser maior que o valor bruto.");
   }
   const totalCents = subtotalCents - discountCents;
-  const discountByItem = allocateCents(discountCents, grossByItem);
+  const promotionByItem = publicPrice?.itemDiscountCents || grossByItem.map(() => 0);
+  const discountByItem = allocateCents(couponCents + manualCents, grossByItem.map((cents, index) => cents - promotionByItem[index]))
+    .map((cents, index) => cents + promotionByItem[index]);
 
   return {
     items: pricedItems.map((item, index) => ({
@@ -403,6 +441,7 @@ export async function priceSalesOrder(db, {
       net_value: fromCents(grossByItem[index] - discountByItem[index])
     })),
     coupon: couponQuote,
+    publicPrice,
     cents: { subtotal: subtotalCents, coupon: couponCents, manual: manualCents, discount: discountCents, total: totalCents },
     subtotal_value: fromCents(subtotalCents),
     coupon_discount_value: fromCents(couponCents),
@@ -502,6 +541,16 @@ export async function quoteSalesOrder(db, body = {}, user) {
   return salesPricingPayload(pricing);
 }
 
+export async function quotePublicSalesOrder(db, body = {}) {
+  const items = await prepareSalesOrderItems(db, body, true);
+  if (!items.length) throw new SalesOrderValidationError("Adicione ao menos um item ao carrinho.");
+  assertProductOnlyOrder(body, items);
+  return (await priceSalesOrder(db, {
+    items, couponCode: body.coupon_code, publicOrder: true,
+    clientId: await resolveExistingClientId(db, body, true),
+  })).publicPrice;
+}
+
 export async function createSalesOrder(db, body, user, { req = null } = {}) {
   const publicOrder = !user;
   // Desconto manual é decisão da equipe, com autor e motivo: o pedido do
@@ -515,13 +564,10 @@ export async function createSalesOrder(db, body, user, { req = null } = {}) {
   if (publicOrder && body.fulfillment_method === "delivery" && !String(body.delivery_address || "").trim()) {
     throw new SalesOrderValidationError("Informe o endereço de entrega.");
   }
-  const items = await prepareSalesOrderItems(db, body, publicOrder);
-  if (!items.length) return null;
   const fullName = String(body.full_name || body.customer_name || body.name || "").trim();
   const whatsapp = String(body.whatsapp || "").trim();
   if (!fullName || !whatsapp) return null;
 
-  const orderType = assertProductOnlyOrder(body, items);
   // O pedido público não escolhe origem nem vínculo com atendimento: com um
   // `appointment_id` arbitrário a resposta pública devolvia procedimento e
   // horário daquele atendimento (JOIN em SALES_ORDER_COLUMNS), e `source`
@@ -535,14 +581,26 @@ export async function createSalesOrder(db, body, user, { req = null } = {}) {
   const status = user ? String(body.status || "concluida") : "pendente";
   const idempotencyKey = publicOrder ? String(body.idempotency_key || "").trim().slice(0, 100) : "";
   if (idempotencyKey) {
-    const existing = await db.get("SELECT id FROM sales_orders WHERE idempotency_key=?", [idempotencyKey]);
+    const existing = await db.get("SELECT so.id FROM sales_orders so JOIN clients c ON c.id=so.client_id WHERE so.idempotency_key=? AND c.whatsapp=?",
+      [idempotencyKey, whatsapp]);
     if (existing) return getSalesOrder(db, existing.id);
   }
+  const items = await prepareSalesOrderItems(db, body, publicOrder);
+  if (!items.length) return null;
+  const orderType = assertProductOnlyOrder(body, items);
 
   // Cliente, pedido, itens, cupom, baixa de estoque, pagamento e auditoria são
   // uma coisa só: metade disso gravado deixaria estoque baixado sem venda (ou
   // venda sem pagamento) e o financeiro do dia não fecharia.
   const orderId = await db.transaction(async (tx) => {
+    if (idempotencyKey) {
+      await tx.get("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", [`catalog-sale:${req?.tenant?.id || ""}:${idempotencyKey}`]);
+      const existing = await tx.get("SELECT so.id,c.whatsapp FROM sales_orders so JOIN clients c ON c.id=so.client_id WHERE so.idempotency_key=?", [idempotencyKey]);
+      if (existing) {
+        if (existing.whatsapp !== whatsapp) throw new SalesOrderValidationError("Já existe um pedido para esta chave. Abra o carrinho novamente.", 409);
+        return existing.id;
+      }
+    }
     // Estoque é conferido ANTES da primeira escrita.
     //
     // O rollback já desfaria um erro lançado lá na baixa, mas conferir antes é
@@ -559,12 +617,17 @@ export async function createSalesOrder(db, body, user, { req = null } = {}) {
     // gravado logo abaixo, então duas vendas simultâneas não consomem juntas a
     // última vaga dele. É a mesma função da cotação.
     const pricing = await priceSalesOrder(tx, {
-      items,
+      items: publicOrder ? await prepareSalesOrderItems(tx, body, true) : items,
       couponCode: body.coupon_code,
       clientId: await resolveExistingClientId(tx, body, publicOrder),
       manualDiscount: manual,
-      lockCoupon: true
+      lockCoupon: true,
+      publicOrder,
     });
+    if (publicOrder && body.expected_total_cents !== undefined &&
+        body.expected_total_cents !== pricing.cents.total) {
+      throw new SalesOrderValidationError("O total do pedido mudou. Confira o novo valor antes de confirmar.", 409, pricing.publicPrice);
+    }
     const total = pricing.total_value;
     const couponQuote = pricing.coupon;
 
@@ -665,12 +728,13 @@ export async function createSalesOrder(db, body, user, { req = null } = {}) {
           couponQuote.coupon.id,
           client.id,
           orderId,
-          pricing.subtotal_value,
+          couponQuote.original_amount,
           pricing.coupon_discount_value,
-          fromCents(pricing.cents.subtotal - pricing.cents.coupon)
+          couponQuote.final_amount
         ]
       );
     }
+    await recordPromotionUses(tx, pricing.publicPrice?.promotions || [], { clientId: client.id, saleId: orderId });
 
     let stockTouched = false;
     for (const item of pricing.items) {
@@ -700,7 +764,7 @@ export async function createSalesOrder(db, body, user, { req = null } = {}) {
           `INSERT INTO inventory_reservations
            (reservation_key, sales_order_id, client_id, jewelry_id, jewelry_variant_id, quantity, expires_at)
            VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP + INTERVAL '30 minutes')`,
-          [`order-${orderId}-${item.product_id}-${item.product_variant_id || 0}`, orderId, client.id, item.product_id, item.product_variant_id || null, item.quantity]
+          [`order-${orderId}-${itemResult.returnedId}`, orderId, client.id, item.product_id, item.product_variant_id || null, item.quantity]
         );
       }
       if (status === "concluida" || status === "pago") {

@@ -16,6 +16,10 @@ export function catalogCategoryTerms(category) {
 }
 
 export function catalogPromotionForItem(item, promotions = []) {
+  if (Object.hasOwn(item, "promotional_price")) {
+    return item.promotional_price == null ? null : { price: Number(item.promotional_price) };
+  }
+  if (item.campaign_price != null) return { price: Number(item.campaign_price) };
   const today = new Date().toISOString().slice(0, 10);
   return asArray(promotions).find((promotion) => {
     if (!Boolean(Number(promotion.is_active))) return false;
@@ -32,6 +36,7 @@ export function catalogPromotionForItem(item, promotions = []) {
 
 export function promotionalPrice(value, promotion) {
   if (!promotion) return null;
+  if (promotion.price != null) return Number(promotion.price);
   const discount = Number(promotion.discount_value || 0);
   if (promotion.discount_type === "fixed") return Math.max(value - discount, 0);
   return Math.max(value - (value * discount / 100), 0);

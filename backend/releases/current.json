@@ -1,27 +1,13 @@
 {
-  "id": "2026-12-03-agenda-estoque-e-anamnese",
+  "id": "2026-12-04-promocoes-catalogo",
   "announcements": [
     {
-      "slug": "agendamento-whatsapp",
-      "title": "Agendamento online com confirmação pelo WhatsApp",
-      "summary": "Convites individuais de 24 horas e confirmação pela equipe.",
-      "category": "Atendimento",
-      "content": "A equipe pode gerar, na Agenda, um convite individual de uso único. O cliente escolhe horários com pelo menos 24 horas de antecedência e abre uma conversa com o profissional escolhido. Após receber a mensagem, a equipe confirma a reserva no painel."
-    },
-    {
-      "slug": "busca-e-composicao-de-joias",
-      "title": "Busca de joias por variação e estoque por componentes",
-      "summary": "Encontre a joia pelo nome, pelas medidas ou pelo SKU e monte peças a partir de componentes.",
-      "category": "Estoque",
-      "content": "Em Vendas e na Agenda, os filtros combinam atributos da mesma variação e mostram a foto, o valor e o saldo correspondentes. No Estoque, a equipe pode cadastrar composições, controlar peças montadas e consultar os movimentos dos componentes usados."
-    },
-    {
-      "slug": "anamnese-digital-tatuagem",
-      "title": "Ficha digital de anamnese para tatuagem",
-      "summary": "Preencha e consulte a ficha no atendimento de tatuagem.",
-      "category": "Atendimento",
-      "content": "A área de Tatuagem tem uma ficha de anamnese vinculada à sessão. Os dados preenchidos, os consentimentos e o histórico das versões ficam disponíveis para a equipe autorizada."
+      "slug": "promocoes-e-precos",
+      "title": "Promoções do catálogo com preço confirmado no pedido",
+      "summary": "Confira a vigência, selecione as joias e acompanhe o desconto até a finalização.",
+      "category": "Catálogo",
+      "content": "O painel de promoções permite buscar produtos e variações pelo nome ou SKU e mostra a situação de cada oferta. O desconto aparece no resumo da compra ou do agendamento. Se o total mudar antes de concluir, o cliente vê o novo preço e pode decidir se deseja confirmar."
     }
   ],
-  "source_digest": "74f35c9c32145bdfd30d89545a25395b91c594a61da6f824ffbee7e48b168012"
+  "source_digest": "cdc4bc73c215139460310fc2a8667cffe4b58b488c1e4ffab0e6fced2a1503f7"
 }

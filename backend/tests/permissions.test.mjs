@@ -39,6 +39,12 @@ before(async () => {
   ctx.adminEmail = admin.user.email;
   ctx.tokens.admin = admin.token;
 
+  // Este cenário precisa de quatro papéis e pode criar outro administrador.
+  const plan = await req("/subscription", {
+    tenant: ctx.tenant.slug, token: ctx.adminToken, method: "PATCH", body: { plan_code: "studio" },
+  });
+  assert.equal(plan.status, 200, JSON.stringify(plan.json));
+
   // Cria um usuário de cada papel não-admin e loga cada um.
   for (const role of ["reception", "finance", "piercer"]) {
     const email = `${role}@${ctx.tenant.slug}.test`;

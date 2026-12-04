@@ -10,17 +10,22 @@ import { deprovisionTenant } from "../src/services/tenants.js";
 import { localDate } from "../src/services/utils.js";
 
 const ctx = {};
+const reportUsers = new Map();
 const HOJE = localDate();
 const api = (path, opts = {}) => req(path, { token: ctx.token, tenant: ctx.slug, ...opts });
 const sql = (fn) => withTenantSchema(ctx.tenant.id, fn);
 const range = `from=${HOJE}&to=${HOJE}`;
 
 async function createUser(role, extra = {}) {
+  const profile = JSON.stringify([role, extra]);
+  if (reportUsers.has(profile)) return reportUsers.get(profile);
   const email = `${role}.${Math.floor(Math.random() * 1e7)}@${ctx.slug}.test`;
   const password = "SenhaForteRelatorio123";
   const created = await api("/users", { method: "POST", body: { name: `Usuário ${role}`, email, password, role, ...extra } });
   assert.equal(created.status, 201, JSON.stringify(created.json));
-  return (await loginTenant(ctx.slug, email, password)).token;
+  const token = (await loginTenant(ctx.slug, email, password)).token;
+  reportUsers.set(profile, token);
+  return token;
 }
 
 async function createAppointment({ professionalId, time, fullName, whatsapp, items, status = "confirmado" }) {

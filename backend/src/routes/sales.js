@@ -166,6 +166,8 @@ router.post("/api/sales-orders/public", withFeature("basic_catalog", async (req,
     // não se repete quando a chave de idempotência devolve o mesmo pedido).
     order = await createSalesOrder(db, req.body || {}, null, { req });
   } catch (error) {
+    if (error instanceof SalesOrderValidationError && error.priceQuote)
+      return res.status(409).json({ error: error.message, code: "catalog_price_changed", quote: error.priceQuote });
     if (error instanceof SalesOrderValidationError) return res.status(error.status).json({ error: error.message });
     throw error;
   }

@@ -3,7 +3,7 @@
 // Produtos entram nas duas estruturas por relacionamento: nenhuma operação
 // daqui cria, copia ou altera cadastro, SKU, variação, imagem ou estoque.
 import { CLINIC_TIME_ZONE } from "./utils.js";
-import { calculatePromotionDiscount, isPromotionActive, promotionMatchesItem } from "./promotions.js";
+import { loadActivePromotions } from "./promotions.js";
 
 export class CatalogCollectionError extends Error {
   constructor(message, statusCode = 400, code = "catalog_collection_invalid", details = {}) {
@@ -715,7 +715,7 @@ export async function removeCampaignProduct(db, campaignId, productId) {
 // Campanhas visíveis agora na vitrine. A decisão é feita pelo banco em cada
 // leitura (`now()`), então o início e o fim agendados não dependem de tarefa
 // em segundo plano nem de publicação manual.
-export async function publicActiveCampaigns(db, publishedItems) {
+export async function publicActiveCampaigns(db, publishedItems, activePromotions = null) {
   const rows = await db.all(`
     SELECT c.* FROM catalog_campaigns c
     WHERE c.status = 'published'
@@ -728,26 +728,21 @@ export async function publicActiveCampaigns(db, publishedItems) {
   const placeholders = ids.map(() => "?").join(",");
   const sections = await db.all(`SELECT id, campaign_id, name, slug, sort_order FROM catalog_campaign_sections WHERE campaign_id IN (${placeholders}) ORDER BY sort_order, id`, ids);
   const links = await db.all(`SELECT campaign_id, product_id, section_id FROM catalog_campaign_products WHERE campaign_id IN (${placeholders}) ORDER BY sort_order, product_id`, ids);
-  const promotionIds = [...new Set(rows.map((row) => row.promotion_id).filter(Boolean))];
-  const promotions = promotionIds.length
-    ? await db.all(`SELECT * FROM catalog_promotions WHERE id IN (${promotionIds.map(() => "?").join(",")}) AND deleted_at IS NULL`, promotionIds)
-    : [];
+  const promotions = activePromotions || await loadActivePromotions(db);
   const itemsById = new Map(publishedItems.map((item) => [Number(item.id), item]));
   const now = new Date();
   return rows.map((row) => {
     const promotion = promotions.find((entry) => Number(entry.id) === Number(row.promotion_id));
-    const promotionActive = Boolean(promotion && isPromotionActive(promotion) && Number(promotion.visible_in_catalog ?? 1) === 1);
+    const promotionActive = Boolean(promotion && Number(promotion.visible_in_catalog ?? 1) === 1);
     const products = links
       .filter((link) => Number(link.campaign_id) === Number(row.id) && itemsById.has(Number(link.product_id)))
       .map((link) => {
         const item = itemsById.get(Number(link.product_id));
-        const price = Number(item.sale_value || 0);
-        const matches = promotionActive && promotionMatchesItem(promotion, { product_id: item.id, category: item.category, color: item.color, material: item.material, stone: item.stone, unit_price: price });
-        const discount = matches ? calculatePromotionDiscount(promotion, price, 1).discount_amount : 0;
+        const matches = promotionActive && item.promotion_ids?.includes(promotion.id) && item.promotional_price != null;
         return {
           product_id: Number(link.product_id),
           section_id: link.section_id == null ? null : Number(link.section_id),
-          ...(discount > 0 ? { promotional_price: Number((price - discount).toFixed(2)) } : {})
+          ...(matches ? { promotional_price: item.promotional_price } : {})
         };
       });
     return {

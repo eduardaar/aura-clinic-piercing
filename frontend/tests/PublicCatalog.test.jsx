@@ -206,4 +206,42 @@ describe("quantidades na compra pública", () => {
     expect(screen.getByRole("button", { name: "Confirmar compra" })).toBeEnabled();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
+
+  it("atualiza o preço se a promoção vencer e só grava depois de nova confirmação", async () => {
+    window.history.replaceState({}, "", "/comprar?t=clinica-a");
+    localStorage.setItem("aura-catalog-order:clinica-a", JSON.stringify([{ ...product(2, 3), qty: 1 }]));
+    const original = publicApiFetch.getMockImplementation();
+    const orders = [];
+    let price = 80;
+    let quotedCustomer = false;
+    publicApiFetch.mockImplementation(async (path, options) => {
+      const body = JSON.parse(options.body);
+      if (path === "/catalog/price-quote") {
+        quotedCustomer ||= body.whatsapp === "11998990001";
+        return { ok: true, json: async () => ({ valid: true, original_amount: 100,
+          final_amount: price, discount_amount: 100 - price }) };
+      }
+      orders.push(body);
+      return { ok: true, json: async () => ({ id: 5, full_name: body.full_name }) };
+    });
+    try {
+      const user = userEvent.setup();
+      render(<PublicCheckout />);
+      await screen.findByText("R$ 80,00");
+      await user.type(screen.getByRole("textbox", { name: "Nome completo" }), "Cliente QA");
+      await user.type(screen.getByRole("textbox", { name: "WhatsApp", exact: true }), "11998990001");
+      await user.click(screen.getByRole("checkbox", { name: /Li e aceito/ }));
+      await waitFor(() => expect(quotedCustomer).toBe(true));
+      price = 100;
+      await user.click(screen.getByRole("button", { name: "Confirmar compra" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("O total do pedido mudou");
+      expect(orders).toHaveLength(0);
+      await user.click(screen.getByRole("button", { name: "Confirmar compra" }));
+      await screen.findByRole("heading", { name: "Pedido registrado" });
+      expect(orders).toHaveLength(1);
+      expect(orders[0].expected_total_cents).toBe(10000);
+    } finally {
+      publicApiFetch.mockImplementation(original);
+    }
+  });
 });

@@ -508,9 +508,7 @@ function addToOrder(item) {
                   onToggleFavorite={() => toggleFavorite(item)}
                   theme={theme}
                   settings={settings}
-                  promotion={item.campaign_price !== undefined
-                    ? { discount_type: "fixed", discount_value: Math.max(Number(item.sale_value || 0) - item.campaign_price, 0) }
-                    : catalogPromotionForItem(item, data.promotions || [])}
+                  promotion={catalogPromotionForItem(item, data.promotions || [])}
                   onAddToOrder={() => { addToOrder(item); setDrawer("order"); }}
                 />
               ))}
@@ -1711,10 +1709,11 @@ function CatalogProductCard({ item, favorite, onToggleFavorite, onAddToOrder, th
   presentation ||= theme.theme === "boutique" ? boutiqueConfig(settings.boutique_config) : null;
   const productName = elegantProductName(item.name);
   const { technicalSummary, variantCount } = catalogCardSummary(item);
-  const saleValue = Number(item.sale_value || 0);
+  const saleValue = Number(item.promotion_base_price ?? item.sale_value ?? 0);
   const promotionalValue = promotion ? promotionalPrice(saleValue, promotion) : null;
   const finalValue = promotionalValue ?? saleValue;
-  const productLink = new URL(catalogProductUrl(item.id), window.location.origin).href;
+  const detailHref = catalogProductUrl(item.id, item.price_variant_id);
+  const productLink = new URL(detailHref, window.location.origin).href;
   const shareText = `${settings.product_share_text || "Olha esta joia:"} ${productName} - ${currency.format(finalValue)}. ${productLink}`;
   const notifyText = `Olá! Quero consultar a disponibilidade da joia ${productName}. ${productLink}`;
   const stockText = catalogStockText(item, theme, settings);
@@ -1728,7 +1727,7 @@ function CatalogProductCard({ item, favorite, onToggleFavorite, onAddToOrder, th
         {(item.badge || promotion || !available) && (
           <em className={`catalog-product-badge ${!available ? "unavailable" : ""}`}>{!available ? "Indisponível" : promotion ? "Promoção" : cleanDisplayText(item.badge)}</em>
         )}
-        <a className="catalog-product-image-link" href={catalogProductUrl(item.id)} aria-label={`Abrir ${productName}`}>
+        <a className="catalog-product-image-link" href={detailHref} aria-label={`Abrir ${productName}`}>
           <img src={catalogImageUrl(item.photo_url || item.image_url)} alt="" loading="lazy" decoding="async" width="400" height="400" onError={useNeutralImageFallback} />
         </a>
         {Boolean(Number(theme.show_favorites ?? 1)) && (
@@ -1739,10 +1738,10 @@ function CatalogProductCard({ item, favorite, onToggleFavorite, onAddToOrder, th
       </figure>
       <div className="catalog-product-info">
         {show("card_show_material") && (item.material || item.category) && <span className="catalog-product-type">{cleanDisplayText(item.material || item.category)}</span>}
-        <h2><a href={catalogProductUrl(item.id)}>{productName}</a></h2>
+        <h2><a href={detailHref}>{productName}</a></h2>
         {show("card_show_sku") && item.sku && <small className="catalog-product-sku">SKU {item.sku}</small>}
         {show("card_show_summary") && technicalSummary && <p className="catalog-technical-summary">{technicalSummary}</p>}
-        {show("card_show_price") && <strong>{finalValue > 0 ? (
+        {show("card_show_price") && <strong>{finalValue > 0 || promotionalValue === 0 ? (
             <>{promotion && <del>{currency.format(saleValue)}</del>}{currency.format(finalValue)}</>
           ) : (
             "Valor Sob Consulta"
@@ -1755,10 +1754,10 @@ function CatalogProductCard({ item, favorite, onToggleFavorite, onAddToOrder, th
         )}
         {show("card_show_actions") && <div className="catalog-actions">
           {available && Boolean(Number(theme.show_schedule_button ?? 1)) && (
-            <a className="primary-button" href={catalogProductUrl(item.id)}>{presentation?.card_details_label || "Ver detalhes"}</a>
+            <a className="primary-button" href={detailHref}>{presentation?.card_details_label || "Ver detalhes"}</a>
           )}
           {available && !Boolean(Number(theme.show_schedule_button ?? 1)) && !Boolean(Number(theme.show_buy_button)) && (
-              <a className="primary-button" href={catalogProductUrl(item.id)}>{presentation?.card_details_label || "Ver detalhes"}</a>
+              <a className="primary-button" href={detailHref}>{presentation?.card_details_label || "Ver detalhes"}</a>
             )}
           {available && !Boolean(Number(theme.show_schedule_button ?? 1)) && Boolean(Number(theme.show_buy_button)) && (requiresVariant
             ? (
@@ -1784,12 +1783,26 @@ function CatalogProductDetail({ item, data, theme = {}, settings = {}, catalogSt
   const signature = theme.slogan || data.slogan || config?.header_signature;
   const productName = elegantProductName(item.name);
   const availableVariants = asArray(item?.variants).filter((variant) => Boolean(asNumber(variant?.is_active, 1)));
-  const [selectedVariantId, setSelectedVariantId] = useState(new URLSearchParams(window.location.search).get("variant") || availableVariants.find((variant) => Number(variant.quantity || 0) > 0)?.id || availableVariants[0]?.id || "");
+  const [selectedVariantId, setSelectedVariantId] = useState(new URLSearchParams(window.location.search).get("variant") ||
+    item.price_variant_id || availableVariants.find((variant) => Number(variant.quantity || 0) > 0)?.id || availableVariants[0]?.id || "");
   const selectedVariant = availableVariants.find((variant) => Number(variant.id) === Number(selectedVariantId)) || availableVariants[0] || {};
   const selectedProductLink = new URL(catalogUrl(`/catalogo/produto/${item.id}`, { variant: selectedVariant.id }), window.location.origin).href;
   const colorOptions = splitColorOptions(selectedVariant.color);
   const [selectedColor, setSelectedColor] = useState(colorOptions[0] || "");
   const [quantity, setQuantity] = useState(1);
+  const [quantityPrice, setQuantityPrice] = useState(null);
+  const quoteQuantity = quantity > 1 && Boolean(Number(theme.show_buy_button ?? 1));
+  const productQuoteBody = JSON.stringify({ items: [{
+    product_id: item.id, product_variant_id: selectedVariant.id || null, quantity,
+  }] });
+  useEffect(() => {
+    if (!quoteQuantity) return;
+    let active = true;
+    requestPublicPrice("/catalog/price-quote", productQuoteBody).then((price) => {
+      if (active) setQuantityPrice({ key: productQuoteBody, price });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [quoteQuantity, productQuoteBody]);
   const galleryImages = [
     ...asArray(selectedVariant.images),
     ...asArray(item.images),
@@ -1822,6 +1835,8 @@ function CatalogProductDetail({ item, data, theme = {}, settings = {}, catalogSt
   ].filter(Boolean);
   const stockText = catalogStockText({ ...item, ...selectedVariant, variants: [] }, theme, settings);
   const saleValue = Number(selectedVariant.sale_value ?? item.sale_value ?? 0);
+  const offeredPrice = (selectedVariant.id ? selectedVariant : item).promotional_price;
+  const displayedUnitPrice = offeredPrice == null ? saleValue : Number(offeredPrice);
   const maximumQuantity = Math.max(0, Number(selectedVariant.quantity ?? item.quantity ?? 0));
   const available = Number(selectedVariant.quantity ?? item.quantity ?? 0) > 0;
   const related = asArray(data?.items)
@@ -1885,7 +1900,13 @@ function CatalogProductDetail({ item, data, theme = {}, settings = {}, catalogSt
               </div>
             )}
             {(show("detail_show_price") || show("detail_show_stock")) && <div className="catalog-price-box">
-              {show("detail_show_price") && <strong>{saleValue > 0 ? currency.format(saleValue) : "Valor Sob Consulta"}</strong>}
+              {show("detail_show_price") && <strong>
+                {offeredPrice != null && <del>{currency.format(saleValue)}</del>}
+                {displayedUnitPrice > 0 || offeredPrice === 0 ? currency.format(displayedUnitPrice) : "Valor Sob Consulta"}
+              </strong>}
+              {show("detail_show_price") && quoteQuantity && quantityPrice?.key === productQuoteBody && (
+                <span>Total para {quantity} unidades · {currency.format(quantityPrice.price.final_amount)}</span>
+              )}
               {show("detail_show_stock") && <span>{stockText || "Disponibilidade sob consulta"}</span>}
             </div>}
             {available && (
@@ -1915,7 +1936,7 @@ function CatalogProductDetail({ item, data, theme = {}, settings = {}, catalogSt
               {show("detail_show_contact") && settings.whatsapp_phone && (
                 <a className="secondary-button" href={whatsappCatalogUrl(`Olá! Quero informações sobre ${productName}, ${variantCatalogLabel(selectedVariant)}${selectedColor ? `, na cor ${selectedColor}` : ""}. ${selectedProductLink}`, settings.whatsapp_phone)} target="_blank" rel="noreferrer"><MessageCircle size={16} />{(config?.detail_contact_label ?? "Falar com {brand}").replaceAll("{brand}", brand)}</a>
               )}
-              {show("detail_show_share") && <a className="secondary-button" href={whatsappShareUrl(`${settings.product_share_text || "Olha esta joia:"} ${item.name} - ${variantCatalogLabel(selectedVariant)} - ${currency.format(saleValue)}. ${selectedProductLink}`)} target="_blank" rel="noreferrer">{config?.detail_share_label ?? "Compartilhar"}</a>}
+              {show("detail_show_share") && <a className="secondary-button" href={whatsappShareUrl(`${settings.product_share_text || "Olha esta joia:"} ${item.name} - ${variantCatalogLabel(selectedVariant)} - ${currency.format(displayedUnitPrice)}. ${selectedProductLink}`)} target="_blank" rel="noreferrer">{config?.detail_share_label ?? "Compartilhar"}</a>}
             </div>
             {show("detail_show_notes") && item.notes && (
               <div className="catalog-notes-box"><strong>{config?.detail_notes_title ?? "Observações"}</strong><p>{item.notes}</p></div>
@@ -1951,6 +1972,21 @@ function CatalogProductDetail({ item, data, theme = {}, settings = {}, catalogSt
   );
 }
 
+function catalogQuoteItems(items) {
+  return items.map((item) => ({
+    product_id: item.id, product_variant_id: item.selected_variant_id || null, quantity: item.qty ?? 1,
+  }));
+}
+
+async function requestPublicPrice(path, body, headers = {}) {
+  const response = await publicApiFetch(path, {
+    method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body,
+  });
+  const quote = await response.json();
+  if (!response.ok || !quote.valid) throw new Error(quote.error || "Não foi possível conferir o preço agora.");
+  return quote;
+}
+
 function CatalogDrawer({ type, favorites, orderItems, orderTotal, whatsappPhone, onClose, onRemoveFavorite, onRemoveOrder, onUpdateOrderNotes, onUpdateOrderQuantity, onClearOrder }) {
   const isFavorites = type === "favorites";
   const [couponCode, setCouponCode] = useState("");
@@ -1960,32 +1996,16 @@ function CatalogDrawer({ type, favorites, orderItems, orderTotal, whatsappPhone,
   const safeOrderItems = asArray(orderItems);
   const items = isFavorites ? safeFavorites : safeOrderItems;
   const invalidQuantities = safeOrderItems.some((item) => !catalogOrderQuantityIsValid(item));
+  const quoteItems = JSON.stringify({ items: catalogQuoteItems(safeOrderItems) });
   useEffect(() => {
-    if (isFavorites || !safeOrderItems.length || invalidQuantities) {
-      setCouponQuote(null);
-      return;
-    }
+    setCouponQuote(null);
+    if (isFavorites || !safeOrderItems.length || invalidQuantities) return;
     let active = true;
-    publicApiFetch("/catalog/price-quote", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        items: safeOrderItems.map((item) => ({
-          product_id: item.id,
-          variation_id: item.selected_variant_id,
-          category: item.category,
-          color: item.selected_color || item.color,
-          material: item.material,
-          stone: item.stone,
-          unit_price: item.sale_value,
-          quantity: item.qty || 1
-        }))
-      })
-    }).then((response) => response.json()).then((json) => {
-      if (active && json.valid) setCouponQuote(json);
-    }).catch(() => {});
+    requestPublicPrice("/catalog/price-quote", quoteItems)
+      .then((quote) => { if (active) setCouponQuote(quote); })
+      .catch(() => {});
     return () => { active = false; };
-  }, [isFavorites, orderItems, invalidQuantities]);
+  }, [isFavorites, safeOrderItems.length, quoteItems, invalidQuantities]);
   const favoriteMessage = safeFavorites.length
     ? `Olá! Quero ajuda com estas joias favoritas: ${safeFavorites.map((item) => item.name).join(", ")}.`
     : "Olá! Quero ajuda para escolher minhas joias favoritas no catálogo.";
@@ -1998,26 +2018,13 @@ function CatalogDrawer({ type, favorites, orderItems, orderTotal, whatsappPhone,
     if (invalidQuantities) return setCouponError("Informe quantidades inteiras, maiores que zero e dentro do estoque disponível.");
     setCouponError("");
     setCouponQuote(null);
-    const response = await publicApiFetch("/catalog/price-quote", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        coupon_code: couponCode.trim().toUpperCase(),
-        items: safeOrderItems.map((item) => ({
-          product_id: item.id,
-          variation_id: item.selected_variant_id,
-          category: item.category,
-          color: item.selected_color || item.color,
-          material: item.material,
-          stone: item.stone,
-          unit_price: item.sale_value,
-          quantity: item.qty || 1
-        }))
-      })
-    });
-    const json = await response.json().catch(() => ({}));
-    if (!response.ok) return setCouponError(json.error || "Cupom inválido.");
-    setCouponQuote(json);
+    try {
+      setCouponQuote(await requestPublicPrice("/catalog/price-quote", JSON.stringify({
+        ...JSON.parse(quoteItems), coupon_code: couponCode.trim().toUpperCase(),
+      })));
+    } catch (error) {
+      setCouponError(error.message);
+    }
   }
 
   return (
@@ -2101,6 +2108,9 @@ export function PublicCheckout() {
   const [orderItems, setOrderItems] = useState(() => readCatalogStorage("aura-catalog-order", []));
   const [idempotencyKey] = useState(() => globalThis.crypto?.randomUUID?.() || `checkout-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   const [quote, setQuote] = useState(null);
+  const [appliedCoupon, setAppliedCoupon] = useState("");
+  const [quoteError, setQuoteError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(null);
   const safeOrderItems = asArray(orderItems);
@@ -2110,19 +2120,40 @@ export function PublicCheckout() {
   }, []);
 
   const invalidQuantities = safeOrderItems.some((item) => !catalogOrderQuantityIsValid(item));
-  const subtotal = safeOrderItems.reduce((sum, item) => sum + asNumber(item?.sale_value) * asNumber(item?.qty, 1), 0);
+  const storedSubtotal = safeOrderItems.reduce((sum, item) => sum + asNumber(item?.sale_value) * asNumber(item?.qty, 1), 0);
+  const subtotal = quote?.valid ? asNumber(quote.original_amount) : storedSubtotal;
   const total = quote?.valid ? asNumber(quote.final_amount) : subtotal;
+  const quoteBody = JSON.stringify({
+    items: catalogQuoteItems(safeOrderItems), coupon_code: appliedCoupon, whatsapp: form.whatsapp,
+  });
+
+  useEffect(() => {
+    if (invalidQuantities || !safeOrderItems.length) return;
+    let active = true;
+    setQuoteError("");
+    const timer = window.setTimeout(() => {
+      requestPublicPrice("/catalog/price-quote", quoteBody).then((fresh) => {
+        if (active) setQuote(fresh);
+      }).catch((failure) => {
+        if (active) setQuoteError(failure.message);
+      });
+    }, 180);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [invalidQuantities, quoteBody, safeOrderItems.length]);
 
   async function applyCheckoutCoupon() {
     if (invalidQuantities) return setError("Corrija as quantidades no pedido: use números inteiros, maiores que zero e dentro do estoque disponível.");
     setError("");
-    const response = await publicApiFetch("/catalog/price-quote", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ coupon_code: form.coupon_code.trim().toUpperCase(), items: safeOrderItems.map((item) => ({ product_id: item.id, variation_id: item.selected_variant_id, category: item.category, unit_price: item.sale_value, quantity: item.qty || 1 })) })
-    });
-    const json = await response.json().catch(() => ({}));
-    if (!response.ok) return setError(json.error || "Cupom inválido.");
-    setQuote(json);
+    const code = form.coupon_code.trim().toUpperCase();
+    try {
+      setQuote(await requestPublicPrice("/catalog/price-quote", JSON.stringify({
+        ...JSON.parse(quoteBody), coupon_code: code,
+      })));
+      setQuoteError("");
+      setAppliedCoupon(code);
+    } catch (failure) {
+      setError(failure.message);
+    }
   }
 
   async function submit(event) {
@@ -2144,43 +2175,68 @@ export function PublicCheckout() {
     if (cpfError) return setError(cpfError);
     if (!form.accepted_policies) return setError("Aceite as políticas para concluir o pedido.");
     if (form.fulfillment_method === "delivery" && !form.delivery_address.trim()) return setError("Informe o endereço de entrega.");
-    const response = await publicApiFetch("/sales-orders/public", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        full_name: form.full_name,
-        whatsapp: form.whatsapp,
-        instagram: form.instagram,
-        payment_method: form.payment_method,
-        cpf: taxIdDigits(form.cpf),
-        email: form.email,
-        fulfillment_method: form.fulfillment_method,
-        delivery_address: form.delivery_address,
-        accepted_policies: form.accepted_policies,
-        coupon_code: form.coupon_code.trim().toUpperCase(),
-        idempotency_key: idempotencyKey,
-        source: "site",
-        order_type: "produto",
-        notes: form.notes,
-        items: safeOrderItems.map((item) => ({
-          item_type: "produto",
-          product_id: item.id,
-          product_variant_id: item.selected_variant_id || null,
-          item_name: item.name,
-          quantity: Number(item.qty || 1),
-          unit_price: Number(item.sale_value || 0),
-          notes: item.customer_notes || ""
-        }))
-      })
-    });
-    const json = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      setError(json.error || "Não foi possível concluir a compra.");
-      return;
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      const code = form.coupon_code.trim().toUpperCase();
+      const latestPrice = await requestPublicPrice("/catalog/price-quote", JSON.stringify({
+        ...JSON.parse(quoteBody), coupon_code: code,
+      }));
+      if (Math.round(total * 100) !== Math.round(latestPrice.final_amount * 100)) {
+        setQuote(latestPrice);
+        setAppliedCoupon(code);
+        setQuoteError("");
+        setError(`O total do pedido mudou para ${currency.format(latestPrice.final_amount)}. Confirme novamente para continuar.`);
+        return;
+      }
+      const response = await publicApiFetch("/sales-orders/public", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          full_name: form.full_name,
+          whatsapp: form.whatsapp,
+          instagram: form.instagram,
+          payment_method: form.payment_method,
+          cpf: taxIdDigits(form.cpf),
+          email: form.email,
+          fulfillment_method: form.fulfillment_method,
+          delivery_address: form.delivery_address,
+          accepted_policies: form.accepted_policies,
+          coupon_code: code,
+          expected_total_cents: Math.round(latestPrice.final_amount * 100),
+          idempotency_key: idempotencyKey,
+          source: "site",
+          order_type: "produto",
+          notes: form.notes,
+          items: safeOrderItems.map((item) => ({
+            item_type: "produto",
+            product_id: item.id,
+            product_variant_id: item.selected_variant_id || null,
+            item_name: item.name,
+            quantity: Number(item.qty || 1),
+            unit_price: Number(item.sale_value || 0),
+            notes: item.customer_notes || ""
+          }))
+        })
+      });
+      const json = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        if (json.code === "catalog_price_changed" && json.quote) {
+          setQuote(json.quote);
+          setError(`O total do pedido mudou para ${currency.format(json.quote.final_amount)}. Confirme novamente para continuar.`);
+        } else {
+          setError(json.error || "Não foi possível concluir a compra.");
+        }
+        return;
+      }
+      localStorage.removeItem(`aura-catalog-order:${publicTenant() || "default"}`);
+      setOrderItems([]);
+      setSuccess(json);
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setSubmitting(false);
     }
-    localStorage.removeItem(`aura-catalog-order:${publicTenant() || "default"}`);
-    setOrderItems([]);
-    setSuccess(json);
   }
 
   if (!data) return <Loading />;
@@ -2239,19 +2295,19 @@ export function PublicCheckout() {
             <div className="catalog-coupon-field">
               <input value={form.coupon_code} onChange={(event) => { setForm((current) => ({ ...current, coupon_code: event.target.value })); setQuote(null); }} onBlur={() => setForm((current) => ({ ...current, coupon_code: current.coupon_code.trim().toUpperCase() }))} placeholder="Cupom de desconto" />
               <button type="button" className="secondary-button" onClick={applyCheckoutCoupon} disabled={!form.coupon_code.trim() || invalidQuantities}>Aplicar cupom</button>
-              {quote?.coupon_discount > 0 && (
-                <button type="button" className="secondary-button" onClick={() => { setForm({ ...form, coupon_code: "" }); setQuote(null); }}>Remover</button>
+              {appliedCoupon && (
+                <button type="button" className="secondary-button" onClick={() => { setForm({ ...form, coupon_code: "" }); setAppliedCoupon(""); }}>Remover</button>
               )}
             </div>
             <label>Observações
               <textarea value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} placeholder="Observação de cor, tamanho, envio ou retirada." />
             </label>
             <Checkbox className="checkout-policy" label="Li e aceito as políticas da clínica." checked={form.accepted_policies} onChange={(accepted_policies) => setForm({ ...form, accepted_policies })} />
-            {error && <span className="form-error">{error}</span>}
+            {(error || quoteError) && <span className="form-error" role="alert">{error || quoteError}</span>}
             {invalidQuantities && (
               <p className="form-error" role="alert">Corrija as quantidades no pedido: use números inteiros, maiores que zero e dentro do estoque disponível.</p>
             )}
-            <button className="primary-button" type="submit" disabled={invalidQuantities || !safeOrderItems.length}>Confirmar compra</button>
+            <button className="primary-button" type="submit" disabled={submitting || invalidQuantities || !safeOrderItems.length}>{submitting ? "Conferindo preço…" : "Confirmar compra"}</button>
           </form>
           <div className="panel">
             <div className="panel-heading">
@@ -2325,6 +2381,7 @@ export function PublicBooking() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [confirmed, setConfirmed] = useState(null);
+  const [bookingPrice, setBookingPrice] = useState(null);
   const [accessError, setAccessError] = useState(null);
   const [clock, setClock] = useState(Date.now);
   const [serviceIds, setServiceIds] = useState([]);
@@ -2344,7 +2401,7 @@ export function PublicBooking() {
   const selectedProfessional = allProfessionals.find((item) => String(item.id) === String(form.professional_id));
   const selectedJewelry = catalogItems.find((item) => String(item.id) === String(form.jewelry_id));
   const selectedJewelryVariant = asArray(selectedJewelry?.variants).find((variant) => String(variant.id) === String(form.jewelry_variant_id));
-  const selectedJewelryValue = form.jewelry_id ? asNumber(selectedJewelryVariant?.sale_value || selectedJewelry?.sale_value || 0) : 0;
+  const selectedJewelryValue = form.jewelry_id ? asNumber(selectedJewelryVariant?.sale_value ?? selectedJewelry?.sale_value ?? 0) : 0;
   const selectedServices = services.filter((item) => effectiveServiceIds.some((id) => String(id) === String(item.id)));
   const selectedServiceKey = effectiveServiceIds.join(",");
   const needsBirthDate = selectedServices.some((item) => (item.minimum_age_years !== null && item.minimum_age_years !== undefined) || Boolean(item.requires_guardian));
@@ -2358,7 +2415,28 @@ export function PublicBooking() {
   const selectedServiceValue = selectedServices.reduce((sum, item) => sum + servicePrice(item), 0);
   const bookingOrderItems = readCatalogStorage("aura-catalog-order", []);
   const orderJewelryValue = asArray(bookingOrderItems).reduce((sum, item) => sum + asNumber(item.sale_value) * asNumber(item.qty, 1), 0);
-  const selectedTotal = selectedServiceValue + (bookingOrderItems.length ? orderJewelryValue : selectedJewelryValue);
+  const bookingLines = [
+    ...selectedServices.map((item) => ({ item_type: "service", service_id: item.id, quantity: 1 })),
+    ...asArray(bookingOrderItems).map((item) => ({
+      item_type: "jewelry", jewelry_id: item.id, jewelry_variant_id: item.selected_variant_id || null,
+      quantity: item.qty ?? 1, selected_color: item.selected_color || item.color || "", notes: item.customer_notes || "",
+    })),
+  ];
+  const bookingPriceRequest = JSON.stringify({
+    service_id: effectiveServiceIds[0], professional_id: form.professional_id, jewelry_id: form.jewelry_id,
+    jewelry_variant_id: form.jewelry_variant_id, coupon_code: form.coupon_code, whatsapp: form.whatsapp, items: bookingLines,
+  });
+  useEffect(() => {
+    setBookingPrice(null);
+    if (step !== 6) return;
+    let active = true;
+    requestPublicPrice("/booking/price-quote", bookingPriceRequest, bookingHeaders).then((price) => {
+      if (active) setBookingPrice(price);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [step, bookingPriceRequest, bookingHeaders]);
+  const selectedTotal = bookingPrice?.final_amount ??
+    (selectedServiceValue + (bookingOrderItems.length ? orderJewelryValue : selectedJewelryValue));
   // Mesma regra do backend: soma dos sinais dos serviços, limitada ao total.
   // Antes a tela mostrava só o sinal do primeiro serviço (e R$ 25 quando ele
   // era zero), diferente do valor gravado na solicitação.
@@ -2511,23 +2589,19 @@ export function PublicBooking() {
       if (value) body.append(key, key === "cpf" || key === "guardian_document" ? taxIdDigits(value) : key === "coupon_code" ? String(value).trim().toUpperCase() : value);
     });
     body.set("service_id", String(effectiveServiceIds[0] || form.service_id));
-    body.append("items", JSON.stringify([
-      ...selectedServices.map((item) => ({ item_type: "service", service_id: item.id, quantity: 1 })),
-      ...asArray(bookingOrderItems).map((item) => ({
-        item_type: "jewelry",
-        jewelry_id: item.id,
-        jewelry_variant_id: item.selected_variant_id || null,
-        quantity: item.qty || 1,
-        selected_color: item.selected_color || item.color || "",
-        notes: item.customer_notes || ""
-      }))
-    ]));
+    body.append("items", JSON.stringify(bookingLines));
+    body.append("expected_total_cents", String(Math.round(selectedTotal * 100)));
     body.append("acknowledged_service_ids", JSON.stringify(selectedServices.filter((item) => acknowledgedIds.some((id) => String(id) === String(item.id))).map((item) => item.id)));
     try {
       const response = await publicApiFetch("/booking/requests", { method: "POST", body, headers: bookingHeaders });
       const json = await response.json().catch(() => ({}));
       if (!response.ok) {
         if (bookingLinkError(json.code)) setAccessError(json);
+        if (json.code === "catalog_price_changed" && json.quote) {
+          setBookingPrice(json.quote);
+          setError(`O total do agendamento mudou para ${currency.format(json.quote.final_amount)}. Confirme novamente para continuar.`);
+          return;
+        }
         if (response.status === 409 && json.code === "booking_slot_unavailable") {
           setForm((current) => ({ ...current, appointment_time: "" }));
           setSelectionNotice(json.error || "O horário acabou de ser ocupado. Escolha outro horário.");
@@ -2760,12 +2834,12 @@ export function PublicBooking() {
                 {selectedDuration > 0 && <div><dt>Duração estimada</dt><dd>{formatDuration(selectedDuration)}</dd></div>}
                 <div><dt>Valor dos serviços</dt><dd>{currency.format(selectedServiceValue)}</dd></div>
                 {(selectedJewelry || bookingOrderItems.length > 0) && <div><dt>Valor das joias</dt><dd>{currency.format(bookingOrderItems.length ? orderJewelryValue : selectedJewelryValue)}</dd></div>}
+                {bookingPrice?.discount_amount > 0 && <div><dt>Desconto</dt><dd>−{currency.format(bookingPrice.discount_amount)}</dd></div>}
                 <div className="is-total"><dt>Valor total</dt><dd>{currency.format(selectedTotal)}</dd></div>
                 {selectedDeposit > 0 && <div><dt>Sinal</dt><dd>{currency.format(selectedDeposit)} · {gatewayEnabled ? "link de pagamento online" : "Pix, com envio do comprovante"}</dd></div>}
                 <div><dt>Valor restante</dt><dd>{currency.format(selectedRemaining)}</dd></div>
               </dl>
               {data.rules?.cancellation && <p className="booking-summary-policy"><ShieldCheck size={16} aria-hidden="true" /> {data.rules.cancellation}</p>}
-              <p className="field-hint">Cupons e promoções válidos são aplicados no envio e podem reduzir o valor final.</p>
             </div>
 
             <div className="booking-full-info">
@@ -2852,8 +2926,8 @@ function whatsappCatalogUrl(message, phone) {
   return `https://wa.me/${normalized}?text=${encodeURIComponent(message || "Olá! Vim pelo catálogo online.")}`;
 }
 
-function catalogProductUrl(id) {
-  return catalogUrl(`/catalogo/produto/${id}`);
+function catalogProductUrl(id, variant = null) {
+  return catalogUrl(`/catalogo/produto/${id}`, variant ? { variant } : {});
 }
 
 function writeCatalogStorage(key, value) {

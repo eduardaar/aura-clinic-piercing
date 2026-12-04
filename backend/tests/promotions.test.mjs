@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculatePromotionDiscount, quotePromotions } from "../src/services/promotions.js";
+import { calculatePromotionDiscount, evaluatePromotions, promotionState, quotePromotions } from "../src/services/promotions.js";
 
 test("promoção percentual nunca gera total negativo", () => {
   assert.deepEqual(
@@ -46,4 +46,21 @@ test("promoções cumulativas podem ser combinadas sem ultrapassar o total", asy
   const quote = await quotePromotions(db, { items: [{ product_id: 1, unit_price: 100, quantity: 1 }] });
   assert.equal(quote.discount_amount, 100);
   assert.equal(quote.final_amount, 0);
+});
+
+test("preço promocional é unitário e respeita a quantidade mínima", () => {
+  const promotion = { discount_type: "fixed_price", fixed_promotional_price: 80, minimum_quantity: 2 };
+  assert.equal(calculatePromotionDiscount(promotion, 100, 1).final_amount, 100);
+  assert.equal(calculatePromotionDiscount(promotion, 200, 2).final_amount, 160);
+  assert.deepEqual(evaluatePromotions([
+    { product_id: 1, unit_price: 120 }, { product_id: 2, unit_price: 60 },
+  ], [promotion]).itemDiscountCents, [4000, 0]);
+});
+
+test("período de promoção vira no horário de Brasília e abrange o miolo de uma campanha de vários dias", () => {
+  const promo = { status: "active", start_date: "2026-12-03", start_time: "21:00", end_date: "2026-12-05", end_time: "21:00" };
+  assert.equal(promotionState(promo, new Date("2026-12-03T23:59:00Z")), "scheduled");
+  assert.equal(promotionState(promo, new Date("2026-12-04T00:00:00Z")), "active");
+  assert.equal(promotionState(promo, new Date("2026-12-04T11:00:00Z")), "active");
+  assert.equal(promotionState(promo, new Date("2026-12-06T00:01:00Z")), "ended");
 });

@@ -59,6 +59,8 @@ const DISCOUNT_TYPE_LABELS = {
 
 const COUPON_STATUS_LABELS = { active: "Ativo", paused: "Pausado", inactive: "Inativo" };
 const PROMOTION_STATUS_LABELS = { active: "Ativa", paused: "Pausada", ended: "Encerrada", inactive: "Inativa" };
+const PROMOTION_STATE_LABELS = { ...PROMOTION_STATUS_LABELS, active: "Em vigor", scheduled: "Agendada",
+  outside_hours: "Fora do horário", limit_reached: "Limite atingido" };
 
 const CATALOG_MORE_SECTIONS = [
   ["layout", "Componentes da página"],
@@ -553,7 +555,7 @@ export function CatalogCustomization({ initialSection = "layout", onNavigate }) 
           </CustomizationCard>
         )}
 
-        {activeSection === "promocoes" && <PromotionManager />}
+        {activeSection === "promocoes" && <PromotionManager products={products} />}
 
         {activeSection === "cupons" && <CouponManager />}
 
@@ -1362,7 +1364,35 @@ function CouponManager() {
   );
 }
 
-function PromotionManager() {
+function PromotionItemPicker({ products, selected, variants = false, onChange }) {
+  const ids = String(selected || "").split(",").map((id) => id.trim()).filter(Boolean);
+  const options = products.filter((product) => product.status !== "arquivado" &&
+    (!variants || asArray(product.variants).some((variant) => Number(variant.is_active ?? 1) === 1)));
+  const selection = new Map(products.flatMap((product) => variants
+    ? asArray(product.variants).map((variant) => [String(variant.id), `${product.name} · ${variant.variation_name || variant.sku}`])
+    : [[String(product.id), product.name]]));
+  return (
+    <div className="stack">
+      <SmartCombobox label={variants ? "Adicionar variação" : "Adicionar produto"}
+        showVariants={variants} allowUnavailable options={options} isDisabled={() => false}
+        onSelect={(product, variant) => {
+          const id = variants ? variant?.id : product.id;
+          if (id && !ids.includes(String(id))) onChange([...ids, String(id)].join(","));
+        }} />
+      {ids.length > 0 && <ul className="promotion-selection">
+        {ids.map((id) => (
+          <li key={id}>
+            <span>{selection.get(id) || `Cadastro #${id}`}</span>
+            <Button variant="secondary" onClick={() => onChange(ids.filter((entry) => entry !== id).join(","))}
+              aria-label={`Remover ${selection.get(id) || id}`}>Remover</Button>
+          </li>
+        ))}
+      </ul>}
+    </div>
+  );
+}
+
+function PromotionManager({ products }) {
   const { data, refresh } = useFetch("/promotions");
   const [draft, setDraft] = useState(defaultAdvancedPromotion());
   const [editingId, setEditingId] = useState(null);
@@ -1370,6 +1400,12 @@ function PromotionManager() {
   const [ending, setEnding] = useState(null);
   const [feedback, setFeedback] = useState({ error: "", success: "" });
   const promotions = asArray(data);
+  useEffect(() => {
+    const interval = window.setInterval(refresh, 60_000);
+    return () => window.clearInterval(interval);
+  }, [refresh]);
+
+  const effectiveState = (promotion) => promotion.effective_status || promotion.status;
 
   async function request(path, options, success) {
     setFeedback({ error: "", success: "" });
@@ -1386,6 +1422,14 @@ function PromotionManager() {
 
   async function submit(event) {
     event.preventDefault();
+    const includedProducts = String(draft.product_ids || "").split(",").filter(Boolean);
+    const includedVariants = String(draft.variation_ids || "").split(",").filter(Boolean);
+    if (includedProducts.length && products.some((product) =>
+      !includedProducts.includes(String(product.id)) &&
+      asArray(product.variants).some((variant) => includedVariants.includes(String(variant.id))))) {
+      setFeedback({ error: "Selecione também os produtos correspondentes às variações escolhidas.", success: "" });
+      return;
+    }
     const saved = await request(editingId ? `/promotions/${editingId}` : "/promotions", {
       method: editingId ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
@@ -1428,10 +1472,10 @@ function PromotionManager() {
         searchPlaceholder="Buscar por nome, tipo ou status"
         filters={[
           {
-            key: "status",
-            label: "Status",
+            key: "effective_status",
+            label: "Situação",
             type: "select",
-            options: distinctOptions(promotions, (promotion) => promotion.status, PROMOTION_STATUS_LABELS)
+            options: distinctOptions(promotions, effectiveState, PROMOTION_STATE_LABELS)
           },
           {
             key: "discount_type",
@@ -1472,11 +1516,11 @@ function PromotionManager() {
             render: (promotion) => Number(promotion.usage_count || 0)
           },
           {
-            key: "status",
-            label: "Status",
-            value: (promotion) => PROMOTION_STATUS_LABELS[promotion.status] || promotion.status || "",
+            key: "effective_status",
+            label: "Situação",
+            value: (promotion) => PROMOTION_STATE_LABELS[effectiveState(promotion)] || effectiveState(promotion),
             render: (promotion) => (
-              <StatusBadge tone={statusTone(promotion.status)}>{PROMOTION_STATUS_LABELS[promotion.status] || promotion.status}</StatusBadge>
+              <StatusBadge tone={["scheduled", "outside_hours"].includes(effectiveState(promotion)) ? "warn" : statusTone(effectiveState(promotion))}>{PROMOTION_STATE_LABELS[effectiveState(promotion)]}</StatusBadge>
             )
           },
           {
@@ -1533,12 +1577,28 @@ function PromotionManager() {
             <option value="fixed_price">Preço promocional</option><option value="buy_x_pay_y">Compre X, pague Y</option>
             <option value="quantity">Por quantidade</option><option value="progressive">Progressivo</option>
           </Select>
-          <Input type="number" label="Valor/percentual" value={draft.discount_value} onChange={(value) => setDraft({ ...draft, discount_value: value })} />
-          <Input type="number" label="Preço promocional" value={draft.fixed_promotional_price} onChange={(value) => setDraft({ ...draft, fixed_promotional_price: value })} />
-          <Input type="number" label="Prioridade" value={draft.priority} onChange={(value) => setDraft({ ...draft, priority: value })} />
+          {!["fixed_price", "buy_x_pay_y"].includes(draft.discount_type) &&
+            <Input type="number" label="Valor/percentual" value={draft.discount_value} onChange={(value) => setDraft({ ...draft, discount_value: value })} />}
+          {draft.discount_type === "fixed_price" &&
+            <Input type="number" label="Preço promocional" value={draft.fixed_promotional_price} onChange={(value) => setDraft({ ...draft, fixed_promotional_price: value })} />}
+          {draft.discount_type === "buy_x_pay_y" && <>
+            <Input type="number" label="Compre X" value={draft.buy_quantity} onChange={(value) => setDraft({ ...draft, buy_quantity: value })} />
+            <Input type="number" label="Pague Y" value={draft.pay_quantity} onChange={(value) => setDraft({ ...draft, pay_quantity: value })} />
+          </>}
           <Select label="Status" value={draft.status} onChange={(value) => setDraft({ ...draft, status: value, is_active: value === "active" })}>
             <option value="active">Ativa</option><option value="paused">Pausada</option><option value="ended">Encerrada</option>
           </Select>
+        </div>
+        <div className="form-grid">
+          <PromotionItemPicker products={products} selected={draft.product_ids}
+            onChange={(product_ids) => setDraft((current) => ({ ...current, product_ids }))} />
+          <PromotionItemPicker products={products} selected={draft.variation_ids} variants
+            onChange={(variation_ids) => setDraft((current) => ({ ...current, variation_ids }))} />
+        </div>
+        {!draft.product_ids && !draft.variation_ids && !draft.category_ids && !draft.service_ids &&
+          !draft.colors && !draft.materials && !draft.stones &&
+          <small className="field-hint">Sem filtros de inclusão, a oferta se aplica a todos os itens elegíveis.</small>}
+        <div className="form-grid">
           <Input type="date" label="Início" value={draft.start_date || ""} onChange={(value) => setDraft({ ...draft, start_date: value })} />
           <Input type="date" label="Fim" value={draft.end_date || ""} onChange={(value) => setDraft({ ...draft, end_date: value })} />
           <Input type="time" label="Hora inicial" value={draft.start_time || ""} onChange={(value) => setDraft({ ...draft, start_time: value })} />
@@ -1546,10 +1606,7 @@ function PromotionManager() {
           <Input type="number" label="Quantidade mínima" value={draft.minimum_quantity} onChange={(value) => setDraft({ ...draft, minimum_quantity: value })} />
           <Input type="number" label="Compra mínima" value={draft.minimum_amount} onChange={(value) => setDraft({ ...draft, minimum_amount: value })} />
           <Input type="number" label="Desconto máximo" value={draft.maximum_discount} onChange={(value) => setDraft({ ...draft, maximum_discount: value })} />
-          <Input type="number" label="Compre X" value={draft.buy_quantity} onChange={(value) => setDraft({ ...draft, buy_quantity: value })} />
-          <Input type="number" label="Pague Y" value={draft.pay_quantity} onChange={(value) => setDraft({ ...draft, pay_quantity: value })} />
-          <Input label="Produtos incluídos" value={draft.product_ids} onChange={(value) => setDraft({ ...draft, product_ids: value })} />
-          <Input label="Variações incluídas" value={draft.variation_ids} onChange={(value) => setDraft({ ...draft, variation_ids: value })} />
+          <Input type="number" label="Prioridade" value={draft.priority} onChange={(value) => setDraft({ ...draft, priority: value })} />
           <Input label="Categorias incluídas" value={draft.category_ids} onChange={(value) => setDraft({ ...draft, category_ids: value })} />
           <Input label="Produtos excluídos" value={draft.excluded_product_ids} onChange={(value) => setDraft({ ...draft, excluded_product_ids: value })} />
           <Input label="Categorias excluídas" value={draft.excluded_category_ids} onChange={(value) => setDraft({ ...draft, excluded_category_ids: value })} />
@@ -1559,6 +1616,7 @@ function PromotionManager() {
           <Input label="Serviços" value={draft.service_ids} onChange={(value) => setDraft({ ...draft, service_ids: value })} />
           <Input label="Selo" value={draft.badge} onChange={(value) => setDraft({ ...draft, badge: value })} />
         </div>
+        <small className="field-hint">Os horários seguem Brasília.</small>
         <Textarea label="Descrição" value={draft.description} onChange={(description) => setDraft({ ...draft, description })} />
         <Textarea label="Texto legal" value={draft.legal_text} onChange={(legal_text) => setDraft({ ...draft, legal_text })} />
         <div className="form-grid">

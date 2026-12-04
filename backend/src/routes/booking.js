@@ -14,8 +14,7 @@ import {
   getPublicBookingLink, issuePublicBookingLink, PUBLIC_BOOKING_LEAD_MINUTES, WHATSAPP_PENDING,
 } from "../services/publicBookingAccess.js";
 import { getStoreName, queueProfessionalBookingNotification, whatsappLink } from "../services/notifications.js";
-import { quotePromotions } from "../services/promotions.js";
-import { validateCoupon } from "../services/discounts.js";
+import { pricePublicPromotion, recordPromotionUses } from "../services/promotions.js";
 import { reserveAppointmentItems } from "../services/reservations.js";
 import { createPaymentIntent, publicPaymentIntent } from "../services/payments.js";
 import { tenantClient } from "../services/asaas/credentials.js";
@@ -38,6 +37,12 @@ class ReservationConflict extends Error {}
 // Cupom que deixou de valer entre a cotação e a gravação (ex.: outra pessoa
 // usou a última vaga): aborta a transação e volta como 400 para o cliente.
 class CouponConflict extends Error {}
+class BookingPriceConflict extends Error {
+  constructor(quote) {
+    super("O total do agendamento mudou. Confira o novo valor antes de confirmar.");
+    this.quote = quote;
+  }
+}
 class BookingSlotConflict extends Error {}
 
 function publicBookingKey(req, body) {
@@ -64,7 +69,7 @@ function publicBookingRoute(handler) {
     const token = req.get("X-Booking-Link");
     if (token !== undefined || req.method === "POST") res.set("Cache-Control", "private, no-store");
     try {
-      const link = await getPublicBookingLink(db, token, { allowUsed: req.method === "POST" });
+      const link = await getPublicBookingLink(db, token, { allowUsed: req.path === "/api/booking/requests" });
       return await handler(req, res, db, link, token);
     } catch (error) {
       return bookingLinkErrorResponse(db, res, error);
@@ -314,6 +319,70 @@ router.get("/api/booking/slots", publicBookingRoute(async (req, res, db) => {
   res.json({ date, slots });
 }));
 
+async function resolvePublicBookingItems(db, body, service, professionalId) {
+  const jewelryId = Number(body.jewelry_id || 0) || null;
+  const variantId = Number(body.jewelry_variant_id || 0) || null;
+  const jewelry = jewelryId ? await db.get("SELECT * FROM jewelry_inventory WHERE id = ? AND can_use_in_service=true AND can_publish=true AND is_catalog_active = 1 AND is_published = 1 AND virtual_store_active = 1 AND status != 'arquivado'", [jewelryId]) : null;
+  if (jewelryId && !jewelry) throw new BookingSelectionError("Joia selecionada não encontrada no catálogo.", 404);
+  const variant = variantId ? await db.get("SELECT * FROM jewelry_variants WHERE id = ? AND jewelry_id = ? AND is_active = 1", [variantId, jewelryId]) : null;
+  if (variantId && !variant) throw new BookingSelectionError("Variação selecionada não encontrada.", 404);
+  const requestedItems = parseItems(body.items);
+  if (requestedItems.length > 100) throw new BookingSelectionError("A solicitação pode ter até 100 itens.", 400);
+  const bookingItems = [];
+  // Cadastro de cada serviço solicitado, para a ciência das informações completas.
+  const bookedServices = new Map();
+  const clinicOperationalSettings = await getClinicOperationalSettings(db);
+  const serviceSnapshot = (item) => {
+    const operationalRequirements = resolveOperationalRequirements({ clinic: clinicOperationalSettings, service: item });
+    return { ...resolveServiceRules(item), operational_requirements: operationalRequirements };
+  };
+  if (!requestedItems.length || !requestedItems.some((item) => item.item_type === "service")) {
+    bookedServices.set(Number(service.id), service);
+    bookingItems.push({ item_type: "service", service_id: service.id, name: service.name, quantity: 1, unit_price: Number(service.price || service.base_price || 0), duration_minutes: Number(service.duration_minutes || 40), deposit_value: Number(service.deposit_value ?? 0), service_rules_snapshot: serviceSnapshot(service) });
+  }
+  for (const requested of requestedItems) {
+    const quantity = Number(requested.quantity ?? requested.qty ?? 1);
+    if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 2147483647) throw new BookingSelectionError("Quantidade inválida.", 400);
+    if (requested.item_type === "service" || requested.service_id) {
+      const itemService = await db.get("SELECT * FROM services WHERE id=? AND is_active=true AND active_online_booking=1", [requested.service_id]);
+      if (!itemService) throw new BookingSelectionError("Um dos serviços selecionados não está disponível.", 404);
+      const itemLinked = await db.get("SELECT id FROM professional_services WHERE professional_id=? AND service_id=?", [professionalId, itemService.id]);
+      if (!itemLinked) throw new BookingSelectionError("O profissional selecionado não realiza todos os serviços escolhidos.", 409);
+      bookedServices.set(Number(itemService.id), itemService);
+      bookingItems.push({ item_type: "service", service_id: itemService.id, name: itemService.name, quantity, unit_price: Number(itemService.price || itemService.base_price || 0), duration_minutes: Number(itemService.duration_minutes || 40), deposit_value: Number(itemService.deposit_value ?? 0), notes: requested.notes || "", service_rules_snapshot: serviceSnapshot(itemService) });
+    } else if (requested.jewelry_id || requested.product_id) {
+      const itemJewelryId = Number(requested.jewelry_id || requested.product_id);
+      const itemVariantId = Number(requested.jewelry_variant_id || requested.variation_id || 0) || null;
+      const itemJewelry = await db.get("SELECT * FROM jewelry_inventory WHERE id=? AND can_use_in_service=true AND can_publish=true AND is_catalog_active=1 AND is_published=1 AND virtual_store_active=1 AND status!='arquivado'", [itemJewelryId]);
+      if (!itemJewelry) throw new BookingSelectionError("Uma das joias selecionadas não está disponível.", 404);
+      const itemVariant = itemVariantId ? await db.get("SELECT * FROM jewelry_variants WHERE id=? AND jewelry_id=? AND is_active=1", [itemVariantId, itemJewelryId]) : null;
+      if (itemVariantId && !itemVariant) throw new BookingSelectionError("Uma das variações selecionadas não está disponível.", 404);
+      bookingItems.push({ item_type: "jewelry", jewelry_id: itemJewelryId, jewelry_variant_id: itemVariantId, product_id: itemJewelryId, variation_id: itemVariantId, name: itemJewelry.name, category: itemJewelry.category, color: itemVariant?.color || itemJewelry.color, material: itemVariant?.material || itemJewelry.material, stone: itemJewelry.stone, quantity, unit_price: Number(itemVariant?.sale_value ?? itemJewelry.sale_value ?? 0), notes: requested.notes || "" });
+    }
+  }
+  if (jewelry && !bookingItems.some((item) => item.item_type === "jewelry")) bookingItems.push({ item_type: "jewelry", jewelry_id: jewelry.id, jewelry_variant_id: variant?.id || null, product_id: jewelry.id, variation_id: variant?.id || null, name: jewelry.name, category: jewelry.category, color: variant?.color || jewelry.color, material: variant?.material || jewelry.material, stone: jewelry.stone, quantity: 1, unit_price: Number(variant?.sale_value ?? jewelry.sale_value ?? 0), notes: body.notes || "" });
+  const serviceValue = bookingItems.filter((item) => item.item_type === "service").reduce((sum, item) => sum + item.unit_price * item.quantity, 0);
+  const jewelryValue = bookingItems.filter((item) => item.item_type === "jewelry").reduce((sum, item) => sum + item.unit_price * item.quantity, 0);
+  return { jewelryId, variantId, jewelry, variant, bookingItems, bookedServices, serviceValue, jewelryValue };
+}
+
+router.post("/api/booking/price-quote", publicBookingRoute(async (req, res, db) => {
+  const body = req.body || {};
+  const service = await db.get("SELECT * FROM services WHERE id=? AND is_active=true AND active_online_booking=1", [body.service_id]);
+  if (!service) return res.status(404).json({ error: "Serviço não encontrado." });
+  try {
+    const { bookingItems } = await resolvePublicBookingItems(db, body, service, Number(body.professional_id));
+    const whatsapp = String(body.whatsapp || "").trim();
+    const client = whatsapp ? await db.get("SELECT id FROM clients WHERE whatsapp=?", [whatsapp]) : null;
+    const price = await pricePublicPromotion(db, { items: bookingItems, couponCode: body.coupon_code, clientId: client?.id });
+    res.set("Cache-Control", "no-store");
+    return res.status(price.valid ? 200 : 400).json(price);
+  } catch (error) {
+    if (error instanceof BookingSelectionError) return res.status(error.status).json({ error: error.message });
+    throw error;
+  }
+}));
+
 router.post("/api/booking/requests", publicBookingRoute(async (req, res, db, accessLink, token) => {
   await parseUpload(privateUpload.fields([{ name: "reference_photo", maxCount: 1 }, { name: "payment_proof", maxCount: 1 }]), req, res);
   const body = req.body || {};
@@ -350,66 +419,17 @@ router.post("/api/booking/requests", publicBookingRoute(async (req, res, db, acc
     code: "booking_slot_unavailable", error: "Escolha um horário com pelo menos 24 horas de antecedência (horário de Brasília).",
   });
 
-  const jewelryId = Number(body.jewelry_id || 0) || null;
-  const variantId = Number(body.jewelry_variant_id || 0) || null;
-  const jewelry = jewelryId ? await db.get("SELECT * FROM jewelry_inventory WHERE id = ? AND can_use_in_service=true AND can_publish=true AND is_catalog_active = 1 AND is_published = 1 AND virtual_store_active = 1 AND status != 'arquivado'", [jewelryId]) : null;
-  if (jewelryId && !jewelry) return res.status(404).json({ error: "Joia selecionada não encontrada no catálogo." });
-  const variant = variantId ? await db.get("SELECT * FROM jewelry_variants WHERE id = ? AND jewelry_id = ? AND is_active = 1", [variantId, jewelryId]) : null;
-  if (variantId && !variant) return res.status(404).json({ error: "Variação selecionada não encontrada." });
-  const requestedItems = parseItems(body.items);
-  const bookingItems = [];
-  // Cadastro de cada serviço solicitado, para a ciência das informações completas.
-  const bookedServices = new Map();
-  const clinicOperationalSettings = await getClinicOperationalSettings(db);
-  const serviceSnapshot = (item) => {
-    const operationalRequirements = resolveOperationalRequirements({ clinic: clinicOperationalSettings, service: item });
-    return { ...resolveServiceRules(item), operational_requirements: operationalRequirements };
-  };
-  if (!requestedItems.length || !requestedItems.some((item) => item.item_type === "service")) {
-    bookedServices.set(Number(service.id), service);
-    bookingItems.push({ item_type: "service", service_id: service.id, name: service.name, quantity: 1, unit_price: Number(service.price || service.base_price || 0), duration_minutes: Number(service.duration_minutes || 40), deposit_value: Number(service.deposit_value ?? 0), service_rules_snapshot: serviceSnapshot(service) });
+  let selection;
+  try {
+    selection = await resolvePublicBookingItems(db, body, service, professionalId);
+  } catch (error) {
+    if (error instanceof BookingSelectionError) return res.status(error.status).json({ error: error.message });
+    throw error;
   }
-  for (const requested of requestedItems) {
-    const quantity = Math.max(Number(requested.quantity || requested.qty || 1), 1);
-    if (requested.item_type === "service" || requested.service_id) {
-      const itemService = await db.get("SELECT * FROM services WHERE id=? AND is_active=true AND active_online_booking=1", [requested.service_id]);
-      if (!itemService) return res.status(404).json({ error: "Um dos serviços selecionados não está disponível." });
-      const itemLinked = await db.get("SELECT id FROM professional_services WHERE professional_id=? AND service_id=?", [professionalId, itemService.id]);
-      if (!itemLinked) return res.status(409).json({ error: "O profissional selecionado não realiza todos os serviços escolhidos." });
-      bookedServices.set(Number(itemService.id), itemService);
-      bookingItems.push({ item_type: "service", service_id: itemService.id, name: itemService.name, quantity, unit_price: Number(itemService.price || itemService.base_price || 0), duration_minutes: Number(itemService.duration_minutes || 40), deposit_value: Number(itemService.deposit_value ?? 0), notes: requested.notes || "", service_rules_snapshot: serviceSnapshot(itemService) });
-    } else if (requested.jewelry_id || requested.product_id) {
-      const itemJewelryId = Number(requested.jewelry_id || requested.product_id);
-      const itemVariantId = Number(requested.jewelry_variant_id || requested.variation_id || 0) || null;
-      const itemJewelry = await db.get("SELECT * FROM jewelry_inventory WHERE id=? AND can_use_in_service=true AND can_publish=true AND is_catalog_active=1 AND is_published=1 AND virtual_store_active=1 AND status!='arquivado'", [itemJewelryId]);
-      if (!itemJewelry) return res.status(404).json({ error: "Uma das joias selecionadas não está disponível." });
-      const itemVariant = itemVariantId ? await db.get("SELECT * FROM jewelry_variants WHERE id=? AND jewelry_id=? AND is_active=1", [itemVariantId, itemJewelryId]) : null;
-      if (itemVariantId && !itemVariant) return res.status(404).json({ error: "Uma das variações selecionadas não está disponível." });
-      bookingItems.push({ item_type: "jewelry", jewelry_id: itemJewelryId, jewelry_variant_id: itemVariantId, product_id: itemJewelryId, variation_id: itemVariantId, name: itemJewelry.name, category: itemJewelry.category, color: requested.selected_color || itemVariant?.color || itemJewelry.color, material: itemVariant?.material || itemJewelry.material, stone: itemJewelry.stone, quantity, unit_price: Number(itemVariant?.sale_value || itemJewelry.sale_value || 0), notes: requested.notes || "" });
-    }
-  }
-  if (!requestedItems.length && jewelry) bookingItems.push({ item_type: "jewelry", jewelry_id: jewelry.id, jewelry_variant_id: variant?.id || null, product_id: jewelry.id, variation_id: variant?.id || null, name: jewelry.name, category: jewelry.category, color: body.selected_color || variant?.color || jewelry.color, material: variant?.material || jewelry.material, stone: jewelry.stone, quantity: 1, unit_price: Number(variant?.sale_value || jewelry.sale_value || 0), notes: body.notes || "" });
-  const serviceValue = bookingItems.filter((item) => item.item_type === "service").reduce((sum, item) => sum + item.unit_price * item.quantity, 0);
-  const jewelryValue = bookingItems.filter((item) => item.item_type === "jewelry").reduce((sum, item) => sum + item.unit_price * item.quantity, 0);
-  const promotionQuote = await quotePromotions(db, { items: bookingItems });
-  let totalValue = promotionQuote.final_amount;
-  let couponQuote = null;
-  if (body.coupon_code) {
-    couponQuote = await validateCoupon(db, body.coupon_code, { amount: totalValue, items: bookingItems });
-    if (!couponQuote.valid) return res.status(400).json(couponQuote);
-    const canStack = promotionQuote.promotions.every((promotion) => promotion.stackable_with_coupon);
-    totalValue = promotionQuote.promotions.length && !canStack
-      ? Math.min(promotionQuote.final_amount, couponQuote.final_amount)
-      : couponQuote.final_amount;
-  }
-  // Bruto e desconto explícitos: o agendamento público passa a gravar as mesmas
-  // colunas da criação interna (subtotal, serviço, joia, desconto e cupom). O
-  // desconto de cupom/promoção é a diferença entre o bruto e o total cobrado —
-  // a mesma inferência que o recálculo central fazia nas linhas antigas.
+  const { jewelryId, variantId, jewelry, variant, bookingItems, bookedServices, serviceValue, jewelryValue } = selection;
   const grossValue = serviceValue + jewelryValue;
-  const bookingDiscount = Math.max(0, Number((grossValue - totalValue).toFixed(2)));
-  const depositValue = Math.min(bookingItems.filter((item) => item.item_type === "service").reduce((sum, item) => sum + Number(item.deposit_value || 0), 0), totalValue);
-  const remainingValue = Math.max(totalValue - depositValue, 0);
+  const configuredDeposit = bookingItems.filter((item) => item.item_type === "service")
+    .reduce((sum, item) => sum + Number(item.deposit_value || 0), 0);
   const serviceRulesSnapshot = bookingItems.filter((item) => item.item_type === "service").map((item) => item.service_rules_snapshot);
   const operationalRequirementsSnapshot = mergeOperationalRequirements(serviceRulesSnapshot.map((item) => item.operational_requirements));
   const publicClient = { birth_date: body.birth_date || null };
@@ -452,11 +472,11 @@ router.post("/api/booking/requests", publicBookingRoute(async (req, res, db, acc
   //
   // Sem gateway, tudo segue exatamente como antes: comprovante por WhatsApp e
   // conferência manual. A maioria das clínicas opera assim.
-  const onlinePayment = depositValue > 0 && Boolean(await tenantClient(db));
+  const gatewayAvailable = configuredDeposit > 0 && Boolean(await tenantClient(db));
 
   // O backend é a autoridade sobre o CPF: a tela valida para dar erro no campo,
   // mas quem garante o dado é aqui — a rota é pública e recebe qualquer corpo.
-  const taxId = bookingTaxId({ value: body.cpf || body.tax_id, requiresOnlineCharge: onlinePayment });
+  const taxId = bookingTaxId({ value: body.cpf || body.tax_id, requiresOnlineCharge: false });
   if (!taxId.ok) return res.status(400).json({ error: taxId.error });
 
   const clientInput = {
@@ -502,20 +522,24 @@ router.post("/api/booking/requests", publicBookingRoute(async (req, res, db, acc
       }
       await tx.get("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", [`booking-client:${req.tenant.id}:${String(body.whatsapp).replace(/\D/g, "")}`]);
       client = await upsertClient(tx, clientInput, { publicFlow: true });
-      // Revalida o cupom com a linha travada e o cliente já resolvido: a
-      // contagem de usos e a gravação do uso ficam serializadas, e o limite
-      // por cliente passa a valer também no agendamento público.
-      let lockedCoupon = null;
-      if (couponQuote) {
-        const locked = await validateCoupon(tx, body.coupon_code, { amount: promotionQuote.final_amount, client_id: client.id, items: bookingItems }, { forUpdate: true });
-        if (!locked.valid) throw new CouponConflict(locked.error || "Cupom inválido ou não aplicável.");
-        // `discount_amount` do snapshot é o desconto de cupom/promoção que o
-        // recálculo central lê; o valor só do cupom fica guardado à parte.
-        lockedCoupon = {
-          coupon: locked.coupon,
-          snapshot: { ...locked, coupon_discount_amount: locked.discount_amount, original_amount: grossValue, discount_amount: bookingDiscount, final_amount: totalValue }
-        };
+      const price = await pricePublicPromotion(tx, {
+        items: bookingItems, couponCode: body.coupon_code, clientId: client.id, forUpdate: true,
+      });
+      if (!price.valid) throw new CouponConflict(price.error);
+      if (body.expected_total_cents !== undefined && Number(body.expected_total_cents) !== Math.round(price.final_amount * 100))
+        throw new BookingPriceConflict(price);
+      const totalValue = price.final_amount;
+      const bookingDiscount = price.discount_amount;
+      const depositValue = Math.min(configuredDeposit, totalValue);
+      const remainingValue = Math.max(totalValue - depositValue, 0);
+      const onlinePayment = depositValue > 0 && gatewayAvailable;
+      if (onlinePayment && !taxId.value) {
+        throw new CouponConflict(bookingTaxId({ value: taxId.value, requiresOnlineCharge: true }).error);
       }
+      const lockedCoupon = price.coupon ? {
+        coupon: price.coupon,
+        snapshot: { ...price, coupon_discount_amount: price.coupon_discount, discount_amount: bookingDiscount },
+      } : null;
       const result = await tx.run(
         `INSERT INTO appointments
           (client_id, professional_id, service_id, jewelry_id, jewelry_variant_id, procedure, description, piercing_region, appointment_date, appointment_time, end_time, duration_minutes, total_value, deposit_value, remaining_value, deposit_payment_method, remaining_payment_method, status, source, public_booking_key, notes, reference_photo_url, payment_proof_url, service_rules_snapshot, operational_requirements_snapshot, subtotal_value, service_value, jewelry_value, discount_value, coupon_id, coupon_code, coupon_snapshot, requires_whatsapp_confirmation)
@@ -572,6 +596,7 @@ router.post("/api/booking/requests", publicBookingRoute(async (req, res, db, acc
           [result.returnedId, client.id, depositValue, `${date}T${time}:00`]
         );
       }
+      await recordPromotionUses(tx, price.promotions, { clientId: client.id, appointmentId: result.returnedId });
       for (const item of bookingItems) {
         await tx.run(
           `INSERT INTO appointment_items
@@ -622,15 +647,16 @@ router.post("/api/booking/requests", publicBookingRoute(async (req, res, db, acc
         if (!consumed) throw new BookingLinkError(410, "booking_link_expired", "Este link de agendamento expirou.");
       }
       await registerPrivateFiles(tx, Object.values(req.files || {}).flat(), "public_booking", result.returnedId);
-      return { appointmentId: result.returnedId, paymentIntent: intent };
+      return { appointmentId: result.returnedId, paymentIntent: intent, onlinePayment, depositValue };
     });
   } catch (error) {
+    if (error instanceof BookingPriceConflict) return res.status(409).json({ error: error.message, code: "catalog_price_changed", quote: error.quote });
     if (error instanceof BookingSlotConflict) return res.status(409).json({ error: error.message, code: "booking_slot_unavailable" });
     if (error instanceof ReservationConflict) return res.status(409).json({ error: error.message });
     if (error instanceof CouponConflict) return res.status(400).json({ valid: false, error: error.message });
     throw error;
   }
-  const { appointmentId } = outcome;
+  const { appointmentId, onlinePayment, depositValue } = outcome;
   if (outcome.idempotent) {
     if (await repeatedBookingReceipt(db, req, res, body, bookingKey, appointmentId)) return;
     return res.status(409).json({ error: "Agendamento indisponível." });

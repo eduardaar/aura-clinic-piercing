@@ -7,13 +7,15 @@ import { P } from "../config/permissions.js";
 import { attachVariants } from "../services/inventory.js";
 import { groupInventoryOptions, splitCatalogCategories } from "../services/utils.js";
 import { validateCoupon } from "../services/discounts.js";
-import { quotePromotions } from "../services/promotions.js";
+import { decoratePublicPromotionPrices, loadActivePromotions, promotionState } from "../services/promotions.js";
+import { quotePublicSalesOrder, SalesOrderValidationError } from "../services/sales.js";
 import { parsePaging, fetchPage, pageResponse } from "../services/pagination.js";
 import { planLimit } from "../services/plans.js";
 import { requireFeature, tenantSubscription } from "../services/subscriptions.js";
 import { upload, parseUpload } from "../middleware/upload.js";
 import { publicActiveCampaigns, publicCatalogCategories } from "../services/catalogCollections.js";
 import { catalogSalesRanking } from "../services/catalogSalesRanking.js";
+import { validBookingDate } from "../services/publicBookingAvailability.js";
 import {
   CatalogCustomizationError,
   getCatalogCustomization,
@@ -193,9 +195,11 @@ router.get("/api/catalog", withFeature("basic_catalog", async (req, res, db) => 
   // campanhas no ar agora. Os vínculos só apontam para produtos publicados.
   const { categories: catalogCategories, productCategories } = await publicCatalogCategories(db, new Set(items.map((item) => Number(item.id))));
   for (const item of items) item.category_ids = productCategories.get(Number(item.id)) || [];
+  const activePromotions = await loadActivePromotions(db);
+  decoratePublicPromotionPrices(items, activePromotions);
   const subscription = await tenantSubscription(req.tenant?.id);
   const campaigns = Array.isArray(subscription?.features) && subscription.features.includes("campaigns")
-    ? await publicActiveCampaigns(db, items)
+    ? await publicActiveCampaigns(db, items, activePromotions)
     : [];
   res.json({
     ...customization.settings,
@@ -499,36 +503,14 @@ router.post("/api/catalog/coupon-quote", withFeature("basic_catalog", async (req
   res.status(result.valid ? 200 : 400).json(result);
 }));
 
-router.post("/api/catalog/promotion-quote", withFeature("basic_catalog", async (req, res, db) => {
-  res.json(await quotePromotions(db, req.body || {}));
-}));
-
-router.post("/api/catalog/price-quote", withFeature("basic_catalog", async (req, res, db) => {
-  const body = req.body || {};
-  const promotionQuote = await quotePromotions(db, body);
-  let couponQuote = null;
-  if (body.coupon_code) {
-    couponQuote = await validateCoupon(db, body.coupon_code, couponQuoteContext(body, promotionQuote.final_amount));
-    if (!couponQuote.valid) return res.status(400).json(couponQuote);
+router.post(["/api/catalog/promotion-quote", "/api/catalog/price-quote"], withFeature("basic_catalog", async (req, res, db) => {
+  try {
+    res.set("Cache-Control", "no-store");
+    res.json(await quotePublicSalesOrder(db, req.body || {}));
+  } catch (error) {
+    if (error instanceof SalesOrderValidationError) return res.status(error.status).json({ valid: false, error: error.message });
+    throw error;
   }
-  const promotionsAllowCoupon = promotionQuote.promotions.every((promotion) => promotion.stackable_with_coupon);
-  let promotionDiscount = promotionQuote.discount_amount;
-  let couponDiscount = couponQuote?.discount_amount || 0;
-  if (couponQuote?.valid && promotionQuote.promotions.length && !promotionsAllowCoupon) {
-    if (couponDiscount > promotionDiscount) promotionDiscount = 0;
-    else couponDiscount = 0;
-  }
-  const totalDiscount = Math.min(promotionDiscount + couponDiscount, promotionQuote.original_amount);
-  res.json({
-    valid: true,
-    original_amount: promotionQuote.original_amount,
-    promotion_discount: promotionDiscount,
-    coupon_discount: couponDiscount,
-    discount_amount: Number(totalDiscount.toFixed(2)),
-    final_amount: Number((promotionQuote.original_amount - totalDiscount).toFixed(2)),
-    promotions: promotionDiscount ? promotionQuote.promotions : [],
-    coupon: couponDiscount ? couponQuote.coupon : null
-  });
 }));
 
 router.get("/api/promotions", withCatalogFeature("campaigns", async (req, res, db) => {
@@ -568,19 +550,53 @@ router.get("/api/promotions", withCatalogFeature("campaigns", async (req, res, d
     orderBy: paging.orderBy,
     paging
   });
-  res.json(pageResponse(rows, total, paging));
+  const now = new Date();
+  res.json(pageResponse(rows.map((row) => {
+    const state = promotionState(row, now);
+    const exhausted = row.usage_limit != null && Number(row.usage_count) >= Number(row.usage_limit);
+    return { ...row, effective_status: state === "active" && exhausted ? "limit_reached" : state };
+  }), total, paging));
 }));
+
+function promotionValidation(body) {
+  const number = (value) => Number(value ?? 0);
+  const optional = (value) => value === "" || value == null;
+  const discountValue = number(body.discount_value);
+  const type = body.discount_type || "percent";
+  const allowedTypes = ["percent", "fixed", "fixed_price", "buy_x_pay_y", "progressive", "quantity"];
+  if (!String(body.name || "").trim()) return "Informe o nome da promoção.";
+  if (!Number.isSafeInteger(number(body.priority)) || Math.abs(number(body.priority)) > 2147483647)
+    return "Informe uma prioridade válida.";
+  if (!allowedTypes.includes(type) || !["active", "paused", "ended", "inactive"].includes(body.status || "active") ||
+      !Number.isFinite(discountValue) || discountValue < 0 ||
+      (["percent", "progressive", "quantity"].includes(type) && discountValue > 100)) {
+    return "Tipo, status ou valor de desconto inválido.";
+  }
+  if (type === "fixed_price" && (optional(body.fixed_promotional_price) || !Number.isFinite(number(body.fixed_promotional_price)) ||
+      number(body.fixed_promotional_price) < 0)) return "Informe um preço promocional válido.";
+  if (type === "buy_x_pay_y" && (!Number.isSafeInteger(number(body.buy_quantity)) || number(body.buy_quantity) < 1 ||
+      optional(body.pay_quantity) || !Number.isSafeInteger(number(body.pay_quantity)) || number(body.pay_quantity) < 0 ||
+      number(body.pay_quantity) >= number(body.buy_quantity))) return "Informe quantidades válidas em Compre X e Pague Y.";
+  if ([body.start_date, body.end_date].some((day) => !optional(day) && !validBookingDate(day)) ||
+      [body.start_time, body.end_time].some((time) => !optional(time) && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) ||
+      (body.start_date && body.end_date && body.start_date > body.end_date) ||
+      (body.start_time && body.end_time && body.start_date === body.end_date && body.start_time > body.end_time)) {
+    return "Informe um período válido para a promoção.";
+  }
+  for (const value of [body.minimum_quantity, body.usage_limit, body.usage_limit_per_client])
+    if (!optional(value) && (!Number.isSafeInteger(number(value)) || number(value) < 1 || number(value) > 2147483647)) {
+      return "Quantidade mínima e limites de uso devem ser números inteiros positivos.";
+    }
+  for (const value of [body.minimum_amount, body.maximum_discount])
+    if (!optional(value) && (!Number.isFinite(number(value)) || number(value) < 0)) return "Valor mínimo ou desconto máximo inválido.";
+  return "";
+}
 
 router.post("/api/promotions", withCatalogFeature("campaigns", async (req, res, db) => {
   if (!requireRole(req, res, ["admin"])) return;
   const body = req.body || {};
-  const name = String(body.name || "").trim();
-  const discountValue = Number(body.discount_value || 0);
-  const allowedTypes = ["percent", "fixed", "fixed_price", "buy_x_pay_y", "progressive", "quantity"];
-  if (!name) return res.status(400).json({ error: "Informe o nome da promoção." });
-  if (!allowedTypes.includes(body.discount_type || "percent") || discountValue < 0 || (body.discount_type === "percent" && discountValue > 100)) {
-    return res.status(400).json({ error: "Tipo ou valor de desconto inválido." });
-  }
+  const error = promotionValidation(body);
+  if (error) return res.status(400).json({ error });
   const result = await db.run(
     `INSERT INTO catalog_promotions
       (name, description, status, discount_type, discount_value, priority, start_date, end_date, start_time, end_time,
@@ -601,6 +617,9 @@ router.patch("/api/promotions/:id", withCatalogFeature("campaigns", async (req, 
   const current = await db.get("SELECT * FROM catalog_promotions WHERE id = ? AND deleted_at IS NULL", [req.params.id]);
   if (!current) return res.status(404).json({ error: "Promoção não encontrada." });
   const body = { ...current, ...(req.body || {}) };
+  if (req.body?.status && req.body?.is_active === undefined) body.is_active = Number(body.status === "active");
+  const error = promotionValidation(body);
+  if (error) return res.status(400).json({ error });
   await db.run(
     `UPDATE catalog_promotions SET
       name=?, description=?, status=?, discount_type=?, discount_value=?, priority=?, start_date=?, end_date=?,
@@ -643,6 +662,7 @@ router.delete("/api/promotions/:id", withCatalogFeature("campaigns", async (req,
 }));
 
 function promotionValues(body) {
+  const optionalNumber = (value) => value === "" || value == null ? null : Number(value);
   return [
     String(body.name || "").trim(), body.description || "", body.status || "active", body.discount_type || "percent",
     Number(body.discount_value || 0), Number(body.priority || 0), body.start_date || null, body.end_date || null,
@@ -651,7 +671,7 @@ function promotionValues(body) {
     body.applies_to || "all", body.product_ids || "", body.category_ids || "", body.variation_ids || "",
     body.excluded_product_ids || "", body.excluded_category_ids || "", body.excluded_variation_ids || "",
     body.colors || "", body.materials || "", body.stones || "", body.service_ids || "", body.buy_quantity || null,
-    body.pay_quantity || null, body.fixed_promotional_price || null, Number(Boolean(Number(body.is_stackable))),
+    optionalNumber(body.pay_quantity), optionalNumber(body.fixed_promotional_price), Number(Boolean(Number(body.is_stackable))),
     Number(Boolean(Number(body.stackable_with_coupon))), body.badge || "", body.legal_text || "",
     Number(body.visible_in_catalog ?? 1), Number(body.is_active ?? 1)
   ];

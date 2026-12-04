@@ -501,3 +501,24 @@
     .catalog-page .catalog-product-card:hover img { transform: none; }
   }
 }
+
+.promotion-selection {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.promotion-selection li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.catalog-price-box del {
+  display: block;
+  font-size: 0.7em;
+  opacity: 0.72;
+}
