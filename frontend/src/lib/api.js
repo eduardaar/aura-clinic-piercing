@@ -356,15 +356,17 @@ export async function fetchApiJson(path) {
 /**
  * Leitura cacheada de uma rota da API.
  * @param {string} path Rota (ex.: "/clients?limit=25"). Vazio/`null` desliga a query.
+ * @param {{refetchInterval?: number}} [options]
  * @returns {UseFetchResult}
  */
-export function useFetch(path) {
+export function useFetch(path, { refetchInterval } = {}) {
   const queryClient = useQueryClient();
   const queryKey = apiQueryKey(path);
   const query = useQuery({
     queryKey,
     queryFn: () => fetchApiJson(path),
-    enabled: Boolean(path)
+    enabled: Boolean(path),
+    refetchInterval
   });
 
   const errorMessage = query.isError ? query.error?.message || "Não foi possível carregar os dados." : "";

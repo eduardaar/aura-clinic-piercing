@@ -12,6 +12,16 @@
   .tattoo-list button { display: block; text-align: left; white-space: normal; min-width: 0; overflow-wrap: anywhere; }
   .tattoo-list small { display: block; font-size: .86em; }
   .tattoo-calendar button.calendar-event, .tattoo-workspace .daily-calendar button.calendar-event { width: 100%; text-align: left; }
+  .tattoo-shared-appointment { display: grid; gap: 4px; }
+  .tattoo-workspace .calendar-event.tattoo-shared-appointment {
+    background: var(--paper);
+    color: var(--ink);
+    border: 1px dashed var(--line);
+    cursor: default;
+    box-shadow: none;
+    transform: none;
+  }
+  .tattoo-workspace .tattoo-shared-appointment strong { white-space: normal; overflow-wrap: anywhere; }
   .tattoo-notes { white-space: pre-wrap; overflow-wrap: anywhere; }
   .tattoo-mobile-calendar { display: none; }
   @media (max-width: 720px) {

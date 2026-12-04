@@ -8,7 +8,6 @@ import { getPublicAvailability, publicSlotIsReleased, validBookingDate } from ".
 import {
   timeToMinutes,
   minutesToTime,
-  addMinutesToTime,
   dateTimeToDayMinutes,
   rangesOverlap,
   variantStatus,
@@ -26,8 +25,9 @@ import {
   parseMoneyInputCents
 } from "./finance.js";
 import { calculateDiscount, validateCoupon } from "./discounts.js";
-import { parseServiceRulesSnapshot, resolveServiceRules } from "./serviceRules.js";
+import { resolveServiceRules } from "./serviceRules.js";
 import { getClinicOperationalSettings, resolveOperationalRequirements } from "./operationalRequirements.js";
+import { appointmentEndTime, appointmentInterval, inactiveAppointments, sharedScheduleEnabled } from "./scheduleOccupancy.js";
 
 function sameDateTimeDate(value, date) {
   return String(value || "").slice(0, 10) === date;
@@ -457,15 +457,16 @@ export async function replaceCompatibleServiceItems(db, serviceId, inventoryItem
 
 // Monthly lookups share these rows instead of issuing queries for every day.
 export async function bookingCalendarContext(db, { professionalId, from, to }) {
+  const shared = await sharedScheduleEnabled(db);
   const availability = await db.all(
     "SELECT * FROM professional_availability WHERE professional_id = ? AND is_active = 1",
     [professionalId],
   );
   const appointments = await db.all(
-    `SELECT id, appointment_date, appointment_time, end_time, service_rules_snapshot FROM appointments
-      WHERE professional_id = ? AND appointment_date >= ? AND appointment_date <= ?
-      AND status NOT IN ('cancelado', 'recusado', 'remarcado', 'nao_compareceu')`,
-    [professionalId, from, to],
+    `SELECT id, appointment_date, appointment_time, end_time, duration_minutes, service_rules_snapshot FROM appointments
+      WHERE appointment_date BETWEEN ? AND ? AND (?::boolean OR professional_id = ?)
+      AND status NOT IN ${inactiveAppointments}`,
+    [from, to, shared, professionalId],
   );
   const blocks = await db.all(
     `SELECT * FROM schedule_blocks WHERE professional_id = ?
@@ -475,7 +476,7 @@ export async function bookingCalendarContext(db, { professionalId, from, to }) {
   return { availability, appointments, blocks, publicAvailability };
 }
 
-export async function availableBookingSlots(db, { service, professionalId, date, now = new Date(), calendarContext, publicBooking = false, confirmingAppointmentId = null }) {
+export async function availableBookingSlots(db, { service, professionalId, date, now = new Date(), calendarContext, publicBooking = false, confirmingAppointmentId = null, shared }) {
   if (!validBookingDate(date)) return [];
   const releases = calendarContext?.publicAvailability || (await getPublicAvailability(db, professionalId));
   const weekday = new Date(`${date}T12:00:00`).getDay();
@@ -488,11 +489,11 @@ export async function availableBookingSlots(db, { service, professionalId, date,
   const appointments = calendarContext
     ? calendarContext.appointments.filter((row) => String(row.appointment_date).slice(0, 10) === date && row.id !== confirmingAppointmentId)
     : await db.all(
-    `SELECT appointment_time, end_time, service_rules_snapshot
+    `SELECT appointment_time, end_time, duration_minutes, service_rules_snapshot
      FROM appointments
-     WHERE professional_id = ? AND appointment_date = ? AND (?::int IS NULL OR id<>?::int)
-       AND status NOT IN ('cancelado', 'recusado', 'remarcado', 'nao_compareceu')`,
-    [professionalId, date, confirmingAppointmentId, confirmingAppointmentId]
+     WHERE appointment_date = ? AND (?::boolean OR professional_id = ?) AND (?::int IS NULL OR id<>?::int)
+       AND status NOT IN ${inactiveAppointments}`,
+    [date, shared ?? await sharedScheduleEnabled(db), professionalId, confirmingAppointmentId, confirmingAppointmentId]
   );
   const blocks = calendarContext
     ? calendarContext.blocks.filter(
@@ -558,10 +559,8 @@ export async function availableBookingSlots(db, { service, professionalId, date,
       // Datas da agenda são locais da clínica; o contêiner pode estar em UTC.
       if (`${date} ${slotTime}:00` < minimumStart) continue;
       if (window.lunch_start && window.lunch_end && rangesOverlap(start, end, timeToMinutes(window.lunch_start), timeToMinutes(window.lunch_end))) continue;
-      if (appointments.some((item) => {
-        const existingInterval = Math.max(0, ...parseServiceRulesSnapshot(item.service_rules_snapshot).map((rule) => Number(rule.scheduling_interval_minutes || 0)));
-        return rangesOverlap(start, end + interval, timeToMinutes(item.appointment_time), timeToMinutes(item.end_time || addMinutesToTime(item.appointment_time, duration)) + existingInterval);
-      })) continue;
+      if (appointments.some((item) => rangesOverlap(start, end + interval, timeToMinutes(item.appointment_time),
+        timeToMinutes(appointmentEndTime(item)) + appointmentInterval(item)))) continue;
       if (blocks.some((block) => blockType(block) !== "special_hours" && !Number(block.is_full_day || 0) && rangesOverlap(start, end,
               String(block.start_datetime).slice(0, 10) < date ? 0 : dateTimeToDayMinutes(block.start_datetime),
               String(block.end_datetime).slice(0, 10) > date ? 1440 : dateTimeToDayMinutes(block.end_datetime)))) continue;

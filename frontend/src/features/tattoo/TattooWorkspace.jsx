@@ -37,19 +37,32 @@ function ResultState({ query }) {
   return query.loading ? <p role="status">Carregando…</p> : null;
 }
 
+function SharedAppointment({ item, showDate = false }) {
+  return (
+    <>
+      <strong>{item.professional_name} · Espaço ocupado</strong>
+      <small>{showDate && `${formatDate(item.appointment_date)} · `}{item.appointment_time.slice(0, 5)}–{item.end_time.slice(0, 5)}</small>
+    </>
+  );
+}
+
 function SessionList({ items, onSelect, empty = "Nenhuma sessão neste período." }) {
   if (!items?.length) return <p className="field-hint">{empty}</p>;
   return (
     <ul className="tattoo-list">
       {items.map((item) => (
         <li key={item.id}>
-          <Button variant="ghost" onClick={() => onSelect(item)}>
-            <strong>{item.client_name}</strong> · {item.project_name}
-            <small>
-              {formatDate(item.appointment_date)} às {item.appointment_time}
-            </small>
-          </Button>
-          <StatusBadge status={statusNames[item.status] || item.status} />
+          {item.shared ? (
+            <span className="tattoo-shared-appointment"><SharedAppointment item={item} showDate /></span>
+          ) : (
+            <>
+              <Button variant="ghost" onClick={() => onSelect(item)}>
+                <strong>{item.client_name}</strong> · {item.project_name}
+                <small>{formatDate(item.appointment_date)} às {item.appointment_time}</small>
+              </Button>
+              <StatusBadge status={statusNames[item.status] || item.status} />
+            </>
+          )}
         </li>
       ))}
     </ul>
@@ -148,6 +161,7 @@ function TattooPanels({ professional }) {
     tab === "agenda" || dialog?.type === "hours"
       ? path("/agenda", { from: period.days[0].key, to: period.days.at(-1).key })
       : null,
+    { refetchInterval: tab === "agenda" ? 30_000 : undefined },
   );
   const clients = useFetch(tab === "clientes" && !clientId ? path("/clients", { q: clientSearch, after }) : null);
   const client = useFetch(tab === "clientes" && clientId ? path(`/clients/${clientId}`) : null);
@@ -160,10 +174,15 @@ function TattooPanels({ professional }) {
   const finance = useFetch(
     tab === "financeiro" && from && to ? path("/finance", { from, to, offset: String(offset) }) : null,
   );
-  const nextCalendar = buildCalendar(agenda.data?.items || [], mode, date);
+  const agendaItems = [
+    ...(agenda.data?.items || []),
+    ...(agenda.data?.shared_items || []).map((item) => ({ ...item, shared: true })),
+  ].sort((a, b) => a.appointment_date.localeCompare(b.appointment_date) ||
+    a.appointment_time.localeCompare(b.appointment_time));
+  const nextCalendar = buildCalendar(agendaItems, mode, date);
 
   function refresh() {
-    invalidate("/tattoo/overview", "/tattoo/agenda", "/tattoo/clients", "/tattoo/finance", "/tattoo/sessions");
+    invalidate("/tattoo/overview", "/tattoo/agenda", "/tattoo/clients", "/tattoo/finance", "/tattoo/sessions", "/appointments");
   }
 
   function openSession(defaults = {}) {
@@ -201,7 +220,11 @@ function TattooPanels({ professional }) {
     setSelected(item);
     setError("");
   };
-  const renderEvent = (item) => (
+  const renderEvent = (item) => item.shared ? (
+    <div key={item.id} className="calendar-event tattoo-shared-appointment" onClick={(event) => event.stopPropagation()}>
+      <SharedAppointment item={item} />
+    </div>
+  ) : (
     <button
       type="button"
       key={item.id}
@@ -291,7 +314,7 @@ function TattooPanels({ professional }) {
       <Tabs.Content value="agenda" className="stack">
         <div className="panel stack">
           <CrudHeader
-            title="Sessões"
+            title="Agenda"
             actionLabel="Nova sessão"
             onAction={() => openSession()}
             actions={[
@@ -335,7 +358,7 @@ function TattooPanels({ professional }) {
                   />
                 </div>
                 <div className="tattoo-mobile-calendar">
-                  <SessionList items={agenda.data.items} onSelect={selectSession} />
+                  <SessionList items={agendaItems} onSelect={selectSession} />
                 </div>
               </>
             ))}

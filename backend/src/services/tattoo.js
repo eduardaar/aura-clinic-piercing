@@ -7,11 +7,11 @@ import { syncEntrySettlement } from "./financeSettlement.js";
 import { recordPayableChange } from "./payablePayments.js";
 import { parseTaxId } from "./taxId.js";
 import { validBookingDate } from "./publicBookingAvailability.js";
+import { hasAppointmentOverlap } from "./scheduleOccupancy.js";
 import { ensureServiceExecution } from "./serviceExecutions.js";
 import { addMinutesToTime, localDate, localTimestamp, timeToMinutes } from "./utils.js";
 
 const BODY_LIMIT = 4000;
-export const inactiveAppointments = "('cancelado','recusado','remarcado','nao_compareceu')";
 export const validTime = (value) => typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 export const positiveId = (value) =>
   /^\d+$/.test(String(value)) && Number(value) > 0 && Number(value) <= 2147483647 ? Number(value) : null;
@@ -152,14 +152,13 @@ export function sessionInput(body, current = {}) {
   };
 }
 
-export async function checkTattooTime(db, professionalId, date, start, end, excludeId = null, checkBlocks = true) {
-  const appointment = await db.get(
-    `SELECT id FROM appointments WHERE professional_id = ? AND appointment_date = ?
-      AND status NOT IN ${inactiveAppointments} AND id <> ?
-      AND appointment_time::time < CAST(? AS time)
-      AND COALESCE(NULLIF(end_time, '')::time, appointment_time::time + make_interval(mins => COALESCE(duration_minutes, 40))) > CAST(? AS time)
-      LIMIT 1`,
-    [professionalId, date, excludeId || 0, end, start],
+export async function checkTattooTime(db, professionalId, date, start, end, { excludeId = null, checkBlocks = true, shared = false } = {}) {
+  const appointment = await hasAppointmentOverlap(db, {
+    id: excludeId, professional_id: professionalId, appointment_date: date, appointment_time: start, end_time: end,
+  }, { shared });
+  if (appointment) throw new FinancialRuleError(
+    shared ? "O espaço compartilhado já está ocupado nesse horário." : "O horário coincide com outro atendimento.",
+    409,
   );
   const block =
     checkBlocks &&
@@ -169,7 +168,7 @@ export async function checkTattooTime(db, professionalId, date, start, end, excl
         OR is_full_day = 1 AND start_datetime::date <= CAST(? AS date) AND end_datetime::date >= CAST(? AS date)) LIMIT 1`,
       [professionalId, `${date} ${end}`, `${date} ${start}`, date, date],
     ));
-  if (appointment || block) throw new FinancialRuleError("O horário coincide com um atendimento ou bloqueio.", 409);
+  if (block) throw new FinancialRuleError("O horário coincide com um bloqueio da agenda.", 409);
 }
 
 export async function nextTattooSlots(db, professionalId, duration = 60) {

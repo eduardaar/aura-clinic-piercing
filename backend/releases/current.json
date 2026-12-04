@@ -1,13 +1,13 @@
 {
-  "id": "2026-12-04-promocoes-catalogo",
+  "id": "2026-12-04-agenda-espaco-compartilhado",
   "announcements": [
     {
-      "slug": "promocoes-e-precos",
-      "title": "Promoções do catálogo com preço confirmado no pedido",
-      "summary": "Confira a vigência, selecione as joias e acompanhe o desconto até a finalização.",
-      "category": "Catálogo",
-      "content": "O painel de promoções permite buscar produtos e variações pelo nome ou SKU e mostra a situação de cada oferta. O desconto aparece no resumo da compra ou do agendamento. Se o total mudar antes de concluir, o cliente vê o novo preço e pode decidir se deseja confirmar."
+      "slug": "agenda-da-equipe",
+      "title": "Tatuagem com visão do espaço compartilhado",
+      "summary": "Confira os horários ocupados pelos outros profissionais na agenda de Tatuagem.",
+      "category": "Agenda",
+      "content": "Nas clínicas com espaço compartilhado, a agenda de Tatuagem mostra o nome do profissional e o intervalo ocupado. A agenda interna e o agendamento online conferem a ocupação do espaço antes de reservar um horário."
     }
   ],
-  "source_digest": "cdc4bc73c215139460310fc2a8667cffe4b58b488c1e4ffab0e6fced2a1503f7"
+  "source_digest": "742e558eea9da26138b4f48578995a75eb6b218d2e755f9fea8af45dda1a7d7c"
 }

@@ -24,6 +24,7 @@ import { scheduleAppointmentClientAutomations } from "../services/communications
 import { resolveServiceRules, validateAppointmentTimingRules, validateClientServiceRules } from "../services/serviceRules.js";
 import { getClinicOperationalSettings, mergeOperationalRequirements, resolveOperationalRequirements } from "../services/operationalRequirements.js";
 import { validBookingDate } from "../services/publicBookingAvailability.js";
+import { lockSharedSchedule } from "../services/scheduleOccupancy.js";
 import { parseAcknowledgedServiceIds, serviceAcknowledgementHash } from "../services/servicePresentation.js";
 import { BookingSelectionError, resolveBookingSelection } from "../services/bookingSelection.js";
 
@@ -513,10 +514,11 @@ router.post("/api/booking/requests", publicBookingRoute(async (req, res, db, acc
       if (repeated && (!link || link.appointment_id === repeated.id))
         return { appointmentId: repeated.id, paymentIntent: null, idempotent: true };
       if (link?.used_at) throw new BookingLinkError(409, "booking_link_used", "Este link de agendamento já foi utilizado.");
+      const shared = await lockSharedSchedule(tx);
       const currentProfessional = await tx.get("SELECT id,active,whatsapp,phone FROM professionals WHERE id=? FOR UPDATE", [professionalId]);
       if (!currentProfessional?.active || !bookingWhatsapp(currentProfessional))
         throw new BookingSlotConflict("Este profissional não está disponível para agendamento online.");
-      const currentSlots = await availableBookingSlots(tx, slotSelection);
+      const currentSlots = await availableBookingSlots(tx, { ...slotSelection, shared });
       if (!currentSlots.some((slot) => slot.time === time)) {
         throw new BookingSlotConflict("O horário acabou de ser ocupado. Escolha outro horário disponível.");
       }

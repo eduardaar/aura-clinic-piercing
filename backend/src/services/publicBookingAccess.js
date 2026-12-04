@@ -1,7 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { normalizeWhatsappNumber, whatsappLink } from "./notifications.js";
-import { addMinutesToTime, localTimestamp, rangesOverlap, timeToMinutes } from "./utils.js";
-import { parseServiceRulesSnapshot } from "./serviceRules.js";
+import { localTimestamp } from "./utils.js";
 
 export const WHATSAPP_PENDING = "awaiting_whatsapp_confirmation";
 export const PUBLIC_BOOKING_LEAD_MINUTES = 24 * 60;
@@ -100,33 +99,4 @@ export function bookingWhatsappMessage({
     .filter((line, index, lines) => line || (index > 0 && lines[index - 1]))
     .join("\n")
     .trim();
-}
-
-// Usa a mesma trava que as solicitações públicas, sem impor a antecedência
-// pública a alterações feitas pela equipe.
-export async function hasAppointmentOverlap(db, appointment, { publicPendingOnly = false } = {}) {
-  const { professional_id, appointment_date, appointment_time, end_time, duration_minutes, id } = appointment;
-  const appointments = await db.all(
-    `SELECT appointment_time,end_time,duration_minutes,service_rules_snapshot FROM appointments
-     WHERE professional_id=? AND appointment_date=? AND (?::int IS NULL OR id<>?::int)
-       AND status NOT IN ('cancelado','recusado','remarcado','nao_compareceu')
-       ${publicPendingOnly ? "AND status='awaiting_whatsapp_confirmation'" : ""}`,
-    [professional_id, appointment_date, id ?? null, id ?? null],
-  );
-  const end = (row) =>
-    timeToMinutes(row.end_time || addMinutesToTime(row.appointment_time, Number(row.duration_minutes || 40))) +
-    Math.max(
-      0,
-      ...parseServiceRulesSnapshot(row.service_rules_snapshot).map((rule) =>
-        Number(rule.scheduling_interval_minutes || 0),
-      ),
-    );
-  return appointments.some((row) =>
-    rangesOverlap(
-      timeToMinutes(appointment_time),
-      end({ ...appointment, end_time, duration_minutes }),
-      timeToMinutes(row.appointment_time),
-      end(row),
-    ),
-  );
 }

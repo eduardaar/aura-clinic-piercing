@@ -1,4 +1,5 @@
-import { hasAppointmentOverlap, WHATSAPP_PENDING } from "../services/publicBookingAccess.js";
+import { WHATSAPP_PENDING } from "../services/publicBookingAccess.js";
+import { appointmentEndTime, appointmentInterval, hasAppointmentOverlap, lockSharedSchedule, occupiesSchedule } from "../services/scheduleOccupancy.js";
 import { CompositionError, validateCompositionAppointmentItems } from "../services/jewelryComposition.js";
 import { normalizeCompletionPayments } from "../services/completionPayments.js";
 // Rotas de agendamentos.
@@ -430,9 +431,10 @@ router.post("/api/appointments", withFeature("agenda", async (req, res, db) => {
   let appointmentId;
   try {
     appointmentId = await db.transaction(async (tx) => {
+    const shared = await lockSharedSchedule(tx);
     await tx.get("SELECT id FROM professionals WHERE id=? FOR UPDATE", [body.professional_id]);
-    if (await hasAppointmentOverlap(tx, { ...body, end_time: endTime, duration_minutes: duration, service_rules_snapshot: serviceRulesSnapshot }))
-      throw new FinancialRuleError("O horário conflita com outro atendimento ou com seu intervalo obrigatório.", 409);
+    if (await hasAppointmentOverlap(tx, { ...body, end_time: endTime, duration_minutes: duration, service_rules_snapshot: serviceRulesSnapshot }, { shared }))
+      throw new FinancialRuleError(shared ? "O espaço compartilhado já está ocupado nesse horário." : "O horário conflita com outro atendimento ou com seu intervalo obrigatório.", 409);
     const result = await tx.run(
       `INSERT INTO appointments
       (client_id, professional_id, service_id, jewelry_id, jewelry_variant_id, procedure, description, piercing_region, appointment_date, appointment_time, end_time, total_value, service_value, jewelry_value, subtotal_value, discount_value, coupon_id, coupon_code, coupon_snapshot, deposit_value, remaining_value, deposit_payment_method, remaining_payment_method, deposit_status, deposit_paid_at, financial_notes, status, notes, reference_photo_url, duration_minutes, service_rules_snapshot, operational_requirements_snapshot, manual_discount_value, manual_discount_reason, manual_discount_updated_by, manual_discount_updated_at)
@@ -737,6 +739,8 @@ router.patch("/api/appointments/:id", withFeature("agenda", async (req, res, db)
     derived.operational_requirements_snapshot = JSON.stringify(mergeOperationalRequirements(items.map((item) => item.operational_requirements_snapshot)));
     pendingItems = items;
   }
+  if (scheduleChanged && req.body.appointment_time && !derived.end_time && !req.body.end_time)
+    derived.end_time = addMinutesToTime(req.body.appointment_time, Number(appointment.duration_minutes || 40));
 
   // Reenviar a data original ao preencher/finalizar a ficha não é reagendar.
   // A antecedência continua obrigatória em uma mudança real de data ou hora,
@@ -791,6 +795,7 @@ router.patch("/api/appointments/:id", withFeature("agenda", async (req, res, db)
 
   try {
     await db.transaction(async (tx) => {
+      const shared = await lockSharedSchedule(tx);
       // Trava antes de qualquer escrita: leitura, cálculo e gravação do
       // dinheiro acontecem sob o mesmo FOR UPDATE. O recálculo de partida
       // normaliza linhas antigas (ex.: agendamento público que só gravou o
@@ -805,25 +810,33 @@ router.patch("/api/appointments/:id", withFeature("agenda", async (req, res, db)
       if (awaitingWhatsapp && ["chegou", "em_atendimento", "atendido"].includes(req.body.status))
         throw new FinancialRuleError("Confirme o agendamento pelo WhatsApp antes de iniciar o atendimento.", 409);
       const confirmingWhatsapp = awaitingWhatsapp && req.body.status === "confirmado";
-      if (scheduleChanged || professionalChanged || confirmingWhatsapp) {
-        const target = { ...locked, ...Object.fromEntries(
-          ["professional_id","appointment_date","appointment_time","end_time","duration_minutes","service_rules_snapshot"]
-            .filter((field) => values[field] !== undefined && values[field] !== null && values[field] !== "")
+      const target = { ...locked, ...Object.fromEntries(
+          ["professional_id","appointment_date","appointment_time","end_time","service_rules_snapshot"]
+            .filter((field) => values[field] !== undefined && (field === "end_time" || values[field] != null))
             .map((field) => [field, values[field]]),
-        ) };
-        if (scheduleChanged && !values.end_time)
-          target.end_time = addMinutesToTime(target.appointment_time, Number(target.duration_minutes || 40));
+      ) };
+      const changedOccupancy = shared && occupiesSchedule(values.status ?? locked.status) && (
+        !occupiesSchedule(locked.status)
+        || target.appointment_date !== locked.appointment_date
+        || String(target.appointment_time).slice(0, 5) !== String(locked.appointment_time).slice(0, 5)
+        || Number(target.professional_id) !== Number(locked.professional_id)
+        || appointmentEndTime(target) !== appointmentEndTime(locked)
+        || appointmentInterval(target) !== appointmentInterval(locked)
+      );
+      if (scheduleChanged || professionalChanged || confirmingWhatsapp || changedOccupancy) {
         const professional = await tx.get("SELECT active FROM professionals WHERE id=? FOR UPDATE", [target.professional_id]);
         if (confirmingWhatsapp && !professional?.active)
           throw new FinancialRuleError("O profissional deste horário está indisponível.", 409);
-        if (await hasAppointmentOverlap(tx, target, { publicPendingOnly: !confirmingWhatsapp }))
-          throw new FinancialRuleError("O horário conflita com outro atendimento. Confira a agenda antes de confirmar.", 409);
+        if ((!shared || occupiesSchedule(values.status ?? locked.status)) &&
+            await hasAppointmentOverlap(tx, target, { shared, publicPendingOnly: !shared && !confirmingWhatsapp }))
+          throw new FinancialRuleError(shared ? "O espaço compartilhado já está ocupado nesse horário." : "O horário conflita com outro atendimento. Confira a agenda antes de confirmar.", 409);
         if (confirmingWhatsapp) {
           const rules = parseServiceRulesSnapshot(target.service_rules_snapshot);
           const slots = await availableBookingSlots(tx, {
             professionalId: target.professional_id,
             date: target.appointment_date,
             confirmingAppointmentId: target.id,
+            shared,
             service: {
               id: target.service_id,
               duration_minutes: target.duration_minutes,

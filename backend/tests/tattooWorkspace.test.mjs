@@ -8,7 +8,7 @@ import { localDate } from "../src/services/utils.js";
 const tenants = [];
 const password = "SenhaTattooTeste123";
 let platformToken;
-let clinic, otherClinic, admin, piercer, artist, colleague, artistId, colleagueId, clientId, sessionId, projectId;
+let clinic, otherClinic, admin, piercer, artist, colleague, piercerId, artistId, colleagueId, clientId, sessionId, projectId;
 const date = "2031-03-10";
 
 async function expect(path, token, status, method = "GET", body, tenant) {
@@ -38,6 +38,7 @@ after(async () => {
 
 test("admin cadastra e vincula o tatuador; piercing mantém a categoria e as rotas", async () => {
   const existing = await expect("/professionals", admin, 201, "POST", { name: "Piercer QA" });
+  piercerId = existing.id;
   assert.equal(existing.professional_category, "piercer");
   const professional = await expect("/professionals", admin, 201, "POST", {
     name: "Artista A",
@@ -160,6 +161,83 @@ test("bloqueia horários próprios e prepara ficha de tatuagem sem copiar o form
   assert.equal((await expect(path, artist, 200)).exists, true);
   await expect(path, colleague, 404);
   await expect(`/tattoo/blocks/${block.id}`, artist, 200, "DELETE");
+});
+
+test("agenda compartilhada mostra só ocupação de colegas e impede colisões na tatuagem, agenda interna e online", async () => {
+  const sharedDate = "2031-03-11";
+  const agendaPath = `/tattoo/agenda?from=${sharedDate}&to=${sharedDate}`;
+  const client = await expect("/tattoo/clients", artist, 201, "POST", {
+    full_name: "Cliente QA do espaço compartilhado", phone: "11941114444",
+  });
+  const session = {
+    client_id: client.id, project_name: "Projeto compartilhamento QA", procedure: "Tatuagem", description: "Sessão QA",
+    appointment_date: sharedDate, appointment_time: "10:30", duration_minutes: 60, total_value: 100,
+  };
+  const appointment = {
+    professional_id: piercerId, appointment_date: sharedDate, appointment_time: "10:00",
+    procedure: "Serviço restrito", piercing_region: "Orelha", duration_minutes: 60,
+    client_id: client.id, notes: "Observação restrita",
+  };
+  const existing = await expect("/appointments", piercer, 201, "POST", appointment);
+  assert.deepEqual((await expect(agendaPath, artist, 200)).shared_items, []);
+  await withTenantSchema(clinic.tenant.id, (db) => db.run(
+    "INSERT INTO catalog_settings (key,value) VALUES ('agenda_shared_space','1')",
+  ));
+  try {
+    const agenda = await expect(agendaPath, artist, 200);
+    assert.deepEqual(agenda.shared_items, [{
+      id: existing.id, appointment_date: sharedDate, appointment_time: "10:00",
+      end_time: "11:00", professional_name: "Piercer QA",
+    }]);
+    assert.deepEqual(agenda.items, []);
+    await expect(`/tattoo/sessions/${existing.id}`, artist, 404, "PATCH", { notes: "Não altera" });
+    await expect("/tattoo/sessions", artist, 409, "POST", session);
+    const tattoo = await expect("/tattoo/sessions", artist, 201, "POST", { ...session, appointment_time: "11:00" });
+    assert.ok((await expect(`/appointments?from=${sharedDate}&to=${sharedDate}`, piercer, 200))
+      .some((item) => item.id === tattoo.id));
+    await expect("/appointments", piercer, 409, "POST", { ...appointment, appointment_time: "11:30" });
+    await expect(`/appointments/${existing.id}`, piercer, 409, "PATCH", {
+      appointment_time: "11:45", reason: "Remarcação QA",
+    });
+    await expect(`/tattoo/sessions/${tattoo.id}`, artist, 409, "PATCH", { appointment_time: "10:59" });
+
+    const service = await expect("/services", admin, 201, "POST", {
+      name: "Perfuração compartilhada", duration_minutes: 30, price: 65, active_online_booking: true,
+    });
+    await expect(`/professionals/${piercerId}`, admin, 200, "PATCH", { whatsapp: "11988881111", service_ids: [service.id] });
+    await expect("/availability/generate-weekly", admin, 201, "POST", {
+      professional_id: piercerId, weekdays: [0, 1, 2, 3, 4, 5, 6], start_time: "10:30", end_time: "12:00", buffer_minutes: 0,
+    });
+    const selection = `service_id=${service.id}&professional_id=${piercerId}`;
+    const slotsPath = `/booking/slots?${selection}&date=${sharedDate}`;
+    const datesPath = `/booking/dates?${selection}&month=${sharedDate.slice(0, 7)}`;
+    assert.deepEqual((await expect(slotsPath, undefined, 200, "GET", undefined, clinic.slug)).slots, []);
+    assert.ok(!(await expect(datesPath, undefined, 200, "GET", undefined, clinic.slug)).dates.includes(sharedDate));
+    const book = (day) => req("/booking/requests", {
+      tenant: clinic.slug, method: "POST",
+      body: {
+        service_id: service.id, professional_id: piercerId, appointment_date: day, appointment_time: "11:00",
+        full_name: "Cliente QA online", whatsapp: "11999998888", idempotency_key: `tattoo-race-${day}`,
+      },
+    });
+    assert.equal((await book(sharedDate)).status, 409);
+    await expect(`/tattoo/sessions/${tattoo.id}/cancel`, artist, 200, "POST", { resolution: "no_payment", reason: "QA" });
+    assert.deepEqual((await expect(slotsPath, undefined, 200, "GET", undefined, clinic.slug)).slots.map((slot) => slot.time), ["11:00", "11:30"]);
+
+    const raceDate = "2031-03-12";
+    const racing = await Promise.all([
+      book(raceDate),
+      req("/tattoo/sessions", { token: artist, method: "POST", body: {
+        ...session, appointment_date: raceDate, appointment_time: "11:00",
+      } }),
+    ]);
+    assert.deepEqual(racing.map((result) => result.status).sort(), [201, 409], JSON.stringify(racing));
+    await withTenantSchema(clinic.tenant.id, async (db) => {
+      assert.equal((await db.get("SELECT count(*)::int AS count FROM appointments WHERE appointment_date=?", [raceDate])).count, 1);
+    });
+  } finally {
+    await withTenantSchema(clinic.tenant.id, (db) => db.run("DELETE FROM catalog_settings WHERE key='agenda_shared_space'"));
+  }
 });
 
 test("conclui sem estoque e baixa o saldo em pagamentos parciais rastreáveis", async () => {

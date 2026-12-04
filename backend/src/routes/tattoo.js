@@ -5,12 +5,12 @@ import { recordAudit } from "../services/audit.js";
 import { FinancialRuleError, parseMoneyInputCents, recalculateAppointmentFinancials } from "../services/finance.js";
 import { requireWithinLimit } from "../services/planLimits.js";
 import { validBookingDate } from "../services/publicBookingAvailability.js";
+import { appointmentEndTime, inactiveAppointments, lockSharedSchedule, sharedScheduleEnabled } from "../services/scheduleOccupancy.js";
 import { requireFeature } from "../services/subscriptions.js";
 import {
   boundedText,
   checkTattooTime,
   finishTattooSession,
-  inactiveAppointments,
   linkTattooClient,
   lookupTattooClient,
   nextTattooSlots,
@@ -187,7 +187,25 @@ router.get(
       WHERE professional_id = ? ORDER BY weekday`,
       [professional.id],
     );
-    res.json({ items: await listSessions(db, professional.id, from, to), blocks, hours });
+    const shared = await sharedScheduleEnabled(db);
+    const sharedItems = shared ? await db.all(
+      `SELECT a.id, a.appointment_date, a.appointment_time, a.end_time, a.duration_minutes,
+        p.name AS professional_name
+      FROM appointments a JOIN professionals p ON p.id = a.professional_id
+      WHERE a.appointment_date BETWEEN ? AND ? AND a.status NOT IN ${inactiveAppointments}
+        AND (a.professional_id <> ? OR a.tattoo_project_id IS NULL)
+      ORDER BY a.appointment_date, a.appointment_time, a.id`,
+      [from, to, professional.id],
+    ) : [];
+    res.set("Cache-Control", "private, no-store");
+    res.json({
+      items: await listSessions(db, professional.id, from, to),
+      shared_items: sharedItems.map(({ duration_minutes, ...item }) => ({
+        ...item, end_time: appointmentEndTime({ ...item, duration_minutes }),
+      })),
+      blocks,
+      hours,
+    });
   }),
 );
 
@@ -237,7 +255,7 @@ router.post(
     const reason = boundedText(req.body.reason, "o motivo", { required: true, limit: 200 });
     const result = await db.transaction(async (tx) => {
       await lockProfessional(tx, professional.id);
-      await checkTattooTime(tx, professional.id, date, start, end, null, false);
+      await checkTattooTime(tx, professional.id, date, start, end, { checkBlocks: false });
       return tx.get(
         "INSERT INTO schedule_blocks (professional_id, start_datetime, end_datetime, reason) VALUES (?, ?, ?, ?) RETURNING id",
         [professional.id, `${date} ${start}`, `${date} ${end}`, reason],
@@ -342,6 +360,7 @@ router.post(
     const deposit = (parseMoneyInputCents(body.deposit_value, "O sinal") || 0) / 100;
     const clientId = positiveId(body.client_id);
     const result = await db.transaction(async (tx) => {
+      const shared = await lockSharedSchedule(tx);
       await lockProfessional(tx, professional.id);
       const link = await tx.get(
         `SELECT c.id FROM tattoo_clients tc JOIN clients c ON c.id=tc.client_id
@@ -350,7 +369,7 @@ router.post(
         [professional.id, clientId],
       );
       if (!link) throw new FinancialRuleError("Selecione um cliente ativo vinculado ao profissional.", 404);
-      await checkTattooTime(tx, professional.id, input.date, input.time, input.endTime);
+      await checkTattooTime(tx, professional.id, input.date, input.time, input.endTime, { shared });
       let projectId = positiveId(body.project_id);
       if (body.project_id && !projectId) throw new FinancialRuleError("Projeto inválido.");
       if (projectId) {
@@ -405,13 +424,16 @@ router.patch(
   `${root}/sessions/:id`,
   tattooRoute(async (req, res, db, professional) => {
     await db.transaction(async (tx) => {
+      const shared = await lockSharedSchedule(tx);
       await lockProfessional(tx, professional.id);
       const appointment = await tattooAppointment(tx, req.params.id, professional.id, true);
       checkOpen(appointment);
       const input = sessionInput(req.body || {}, appointment);
       if (input.amount < Number(appointment.deposit_value))
         throw new FinancialRuleError("O valor não pode ficar abaixo do sinal pago.");
-      await checkTattooTime(tx, professional.id, input.date, input.time, input.endTime, appointment.id);
+      if (input.date !== appointment.appointment_date || input.time !== appointment.appointment_time ||
+          input.endTime !== appointmentEndTime(appointment))
+        await checkTattooTime(tx, professional.id, input.date, input.time, input.endTime, { excludeId: appointment.id, shared });
       await tx.run(
         `UPDATE appointments SET procedure=?, description=?, piercing_region=?, appointment_date=?, appointment_time=?,
         end_time=?, duration_minutes=?, total_value=?, service_value=?, subtotal_value=?, notes=? WHERE id=?`,
