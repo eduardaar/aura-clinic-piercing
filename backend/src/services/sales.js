@@ -610,14 +610,15 @@ export async function createSalesOrder(db, body, user, { req = null } = {}) {
     if (!client?.id) return null;
 
     const manualCents = pricing.cents.manual;
+    const createdAt = localTimestamp();
     const result = await tx.run(
       `INSERT INTO sales_orders
       (client_id, appointment_id, order_type, source, status, payment_method, receivable_mode, installment_count,
        first_due_date, installments_json, subtotal_value, discount_value,
        total_value, coupon_id, coupon_code, coupon_snapshot, fulfillment_method, delivery_address,
-       customer_email, customer_cpf, accepted_policies_at, idempotency_key, notes, created_by_user_id,
+       customer_email, customer_cpf, accepted_policies_at, idempotency_key, notes, created_by_user_id, created_at,
        manual_discount_value, manual_discount_reason, manual_discount_updated_by, manual_discount_updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${manualCents > 0 ? "now()" : "NULL"}) RETURNING id`,
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${manualCents > 0 ? "now()" : "NULL"}) RETURNING id`,
       [
         client.id,
         appointmentId,
@@ -639,10 +640,11 @@ export async function createSalesOrder(db, body, user, { req = null } = {}) {
         body.fulfillment_method === "delivery" ? String(body.delivery_address || "") : null,
         String(body.email || "") || null,
         String(body.cpf || "") || null,
-        body.accepted_policies ? localTimestamp() : null,
+        body.accepted_policies ? createdAt : null,
         idempotencyKey || null,
         body.notes || "",
         user?.id || null,
+        createdAt,
         pricing.manual_discount_value,
         pricing.manual_discount_reason,
         manualCents > 0 ? user?.id || null : null

@@ -1,5 +1,5 @@
 {
-  "id": "2026-12-03-agenda-joias-e-anamnese",
+  "id": "2026-12-03-agenda-estoque-e-anamnese",
   "announcements": [
     {
       "slug": "agendamento-whatsapp",
@@ -23,5 +23,5 @@
       "content": "A área de Tatuagem tem uma ficha de anamnese vinculada à sessão. Os dados preenchidos, os consentimentos e o histórico das versões ficam disponíveis para a equipe autorizada."
     }
   ],
-  "source_digest": "6f7fcab6cccf20198a17f71be25ad557853b09b09feecbfc34a72f8429e7b2e8"
+  "source_digest": "74f35c9c32145bdfd30d89545a25395b91c594a61da6f824ffbee7e48b168012"
 }

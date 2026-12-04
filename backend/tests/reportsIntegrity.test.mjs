@@ -7,10 +7,10 @@ import assert from "node:assert/strict";
 import { createTenant, loginTenant, req } from "./helpers.mjs";
 import { withTenantSchema } from "../src/db/tenantSession.js";
 import { deprovisionTenant } from "../src/services/tenants.js";
+import { localDate } from "../src/services/utils.js";
 
 const ctx = {};
-// Data local da clínica (UTC−3), igual à usada pelo backend.
-const HOJE = new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
+const HOJE = localDate();
 const api = (path, opts = {}) => req(path, { token: ctx.token, tenant: ctx.slug, ...opts });
 const sql = (fn) => withTenantSchema(ctx.tenant.id, fn);
 const range = `from=${HOJE}&to=${HOJE}`;
@@ -264,6 +264,7 @@ test("serviços, pagamentos, vendas e cancelamentos usam a fonte e o status corr
   // Vendas: bruto, desconto manual, líquido; cancelada fora do padrão.
   const sale = await api("/sales-orders", { method: "POST", body: { client_id: ctx.clientId, full_name: "Cliente Relatório Um", whatsapp: "11944440001", status: "concluida", payment_method: "Pix", items: [{ item_name: "Joia avulsa", quantity: 1, unit_price: 100 }], manual_discount_value: 10, manual_discount_reason: "Fidelidade" } });
   assert.equal(sale.status, 201, JSON.stringify(sale.json));
+  assert.equal(sale.json.created_at.slice(0, 10), HOJE, "a data da venda segue o fuso da clínica mesmo com o banco em UTC");
   const toCancel = await api("/sales-orders", { method: "POST", body: { client_id: ctx.clientId, full_name: "Cliente Relatório Um", whatsapp: "11944440001", status: "aberta", payment_method: "Pix", items: [{ item_name: "Joia cancelada", quantity: 1, unit_price: 80 }] } });
   assert.equal(toCancel.status, 201, JSON.stringify(toCancel.json));
   const cancelSale = await api(`/sales-orders/${toCancel.json.id}`, { method: "PATCH", body: { status: "cancelado", reason: "Desistência" } });
@@ -271,6 +272,7 @@ test("serviços, pagamentos, vendas e cancelamentos usam a fonte e o status corr
   const sales = await api(`/reports/sales?${range}`);
   assert.equal(sales.status, 200, JSON.stringify(sales.json));
   const saleRow = sales.json.rows.find((row) => Number(row.id) === Number(sale.json.id));
+  assert.ok(saleRow, "a venda concluída aparece no relatório do dia da clínica");
   assert.deepEqual([saleRow.gross_value, saleRow.manual_discount, saleRow.coupon_discount, saleRow.discount_total, saleRow.net_value, saleRow.returned_value, saleRow.final_value], [100, 10, 0, 10, 90, 0, 90]);
   assert.ok(!sales.json.rows.some((row) => Number(row.id) === Number(toCancel.json.id)), "venda cancelada não é somada como venda");
   assert.equal(sales.json.columns.some((column) => column.key === "discount_value"), false, "sem coluna discount_value (renderizada por discount_type na tela)");
