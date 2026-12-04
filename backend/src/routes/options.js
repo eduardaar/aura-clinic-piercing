@@ -4,6 +4,7 @@ import { withFeature } from "../middleware/withDb.js";
 import { requireRole } from "../middleware/auth.js";
 import { JEWELRY_CATEGORIES, ARGOLA_SUBCATEGORIES } from "../config/index.js";
 import { groupInventoryOptions } from "../services/utils.js";
+import { attachCompositionAvailability } from "../services/jewelryComposition.js";
 import { attachVariants, countOptionUsage, redactInventoryCosts } from "../services/inventory.js";
 import { getPricingSettings, savePricingSettings } from "../services/pricing.js";
 import { boolNumber } from "../services/utils.js";
@@ -19,6 +20,7 @@ router.get("/api/options", withFeature("basic_inventory", async (_req, res, db) 
   // só exige inventory.view, então comissão, e-mail e telefone não saem daqui.
   const professionals = await db.all("SELECT id, name, specialty, active, photo_url, calendar_color FROM professionals WHERE active = 1 ORDER BY name");
   const jewelry = await attachVariants(db, await db.all("SELECT * FROM jewelry_inventory ORDER BY name"));
+  await attachCompositionAvailability(db, jewelry);
   const inventoryOptions = await db.all("SELECT * FROM inventory_options ORDER BY type, name");
   const pricingSettings = await getPricingSettings(db);
   const categoryManagement = await listInventoryCategories(db);

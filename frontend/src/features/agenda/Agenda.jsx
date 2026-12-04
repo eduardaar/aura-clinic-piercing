@@ -60,9 +60,11 @@ function operationalRequirements(value) {
 }
 
 // Status canônicos de agendamento, com o rótulo que aparece na tela.
+const WHATSAPP_PENDING = "awaiting_whatsapp_confirmation";
 const APPOINTMENT_STATUS_OPTIONS = [
   { value: "pendente", label: "Pendente" },
   { value: "awaiting_deposit_proof", label: "Aguardando sinal" },
+  { value: WHATSAPP_PENDING, label: "Aguardando confirmação pelo WhatsApp" },
   { value: "confirmado", label: "Confirmado" },
   { value: "chegou", label: "Cliente chegou" },
   { value: "em_atendimento", label: "Em atendimento" },
@@ -88,9 +90,11 @@ function appointmentStatusLabel(status) {
  * @param {{ value?: string, current?: string, onChange: (value: string) => void }} props
  */
 function AppointmentStatusSelect({ value, current, onChange }) {
-  const options = current && !APPOINTMENT_EDITABLE_STATUSES.includes(current)
-    ? [...APPOINTMENT_EDITABLE_STATUSES, current]
-    : APPOINTMENT_EDITABLE_STATUSES;
+  const options = current === WHATSAPP_PENDING
+    ? [WHATSAPP_PENDING, "confirmado", "recusado", "remarcado"]
+    : current && !APPOINTMENT_EDITABLE_STATUSES.includes(current)
+      ? [...APPOINTMENT_EDITABLE_STATUSES, current]
+      : APPOINTMENT_EDITABLE_STATUSES;
   return (
     <Select label="Status" value={value} onChange={onChange}>
       {options.map((status) => (
@@ -142,19 +146,39 @@ export function AgendaWorkspace({ initialScreen = "agenda", initialSettingsTab, 
 
 function PublicBookingLink() {
   const [copied, setCopied] = useState(false);
+  const [issued, setIssued] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   const slug = tenantSlug();
   const origin = typeof window === "undefined" ? "" : window.location.origin;
   const url = slug ? publicLinkForTenant("/agendar", slug, origin) : "";
 
-  async function copy() {
-    if (!url) return;
+  async function copy(value) {
+    if (!value) return;
+    setError("");
     try {
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(value);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
-      // O endereço continua visível para cópia manual quando a área de
-      // transferência não estiver liberada pelo navegador.
+      setError("Selecione o endereço e copie manualmente.");
+    }
+  }
+
+  async function createLink() {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await apiFetch("/booking/links", { method: "POST" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Não foi possível gerar o link.");
+      const address = new URL(publicLinkForTenant("/agendar/convite", slug, origin));
+      address.hash = new URLSearchParams({ chave: data.token }).toString();
+      setIssued({ address: address.toString(), expiresAt: data.expires_at });
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -163,12 +187,24 @@ function PublicBookingLink() {
       <span className="agenda-public-link-label">Agendamento público</span>
       {url ? (
         <>
-        <button type="button" className="agenda-link-copy" onClick={copy} title="Copiar link público"><Copy size={15} /> {copied ? "Copiado!" : "Copiar"}</button>
+        <button type="button" className="agenda-link-copy" onClick={() => copy(url)} title="Copiar link público"><Copy size={15} /> {copied ? "Copiado!" : "Copiar"}</button>
         <a className="agenda-link-open" href={url} target="_blank" rel="noreferrer" title="Abrir agendamento público" aria-label="Abrir agendamento público"><ExternalLink size={16} /></a>
+        {can(readStoredSession()?.user || {}, "appointments.create") && (
+          <Button type="button" variant="secondary" onClick={createLink} disabled={busy}>{busy ? "Gerando…" : "Gerar link de 24 h"}</Button>
+        )}
       </>
       ) : (
         <span className="form-error">Defina o código público da clínica.</span>
       )}
+      {error && !issued && <p role="alert" className="form-error">{error}</p>}
+      {issued && <Modal open title="Link individual de agendamento" onClose={() => { setIssued(null); setError(""); }}>
+        <div className="stack">
+          <Input label="Link individual" value={issued.address} readOnly onFocus={(event) => event.target.select()} />
+          <p>Válido até {new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" }).format(new Date(issued.expiresAt))} (Brasília).</p>
+          <Button onClick={() => copy(issued.address)}><Copy size={15} /> {copied ? "Copiado!" : "Copiar link individual"}</Button>
+          {error && <p role="alert" className="form-error">{error}</p>}
+        </div>
+      </Modal>}
     </div>
   );
 }
@@ -329,7 +365,9 @@ function AppointmentItemsEditor({ form, services, procedures = [], jewelry, onCh
       {items.map((item, index) => {
         const selectedJewelry = asArray(jewelry).find((product) => String(product.id) === String(item.jewelry_id));
         const selectedVariant = asArray(selectedJewelry?.variants).find((variant) => String(variant.id) === String(item.jewelry_variant_id));
-        const selectedStock = selectedVariant ? asNumber(selectedVariant.quantity) : asNumber(selectedJewelry?.inventory_quantity ?? selectedJewelry?.quantity);
+        const selectedStock = selectedVariant
+          ? asNumber(selectedVariant.quantity) + asNumber(selectedVariant.available_to_assemble)
+          : asNumber(selectedJewelry?.inventory_quantity ?? selectedJewelry?.quantity) + asNumber(selectedJewelry?.available_to_assemble);
         const selectedService = asArray(services).find((service) => String(service.id) === String(item.service_id));
         const selectedProcedure = asArray(procedures).find((procedure) => String(procedure.id) === String(item.procedure_id));
         const ruleValue = (field) => selectedProcedure?.[field] ?? selectedService?.[field];
@@ -371,19 +409,19 @@ function AppointmentItemsEditor({ form, services, procedures = [], jewelry, onCh
                   <option key={procedure.id} value={procedure.id}>{procedure.name}</option>))}
             </Select>
             <Input label="Região" value={item.region} onChange={(value) => updateItem(index, { region: value })} required={index === 0} />
-            <SmartCombobox label="Joia" value={item.jewelry_id} options={asArray(jewelry)} onChange={(value) => { if (!value) updateItem(index, { jewelry_id: "", jewelry_variant_id: "", jewelry_unit_price: 0 }); }} onSelect={(product, matchedVariant) => {
+            <SmartCombobox label="Joia" showVariants includeAssembly selectedVariantId={item.jewelry_variant_id} value={item.jewelry_id} options={asArray(jewelry).filter((product) => product.can_use_in_service !== false)} onChange={(value) => { if (!value) updateItem(index, { jewelry_id: "", jewelry_variant_id: "", jewelry_unit_price: 0 }); }} onSelect={(product, matchedVariant) => {
               const variant =
                   matchedVariant ||
-                  asArray(product.variants).find((option) => asNumber(option.quantity) > 0) || asArray(product.variants)[0];
-              updateItem(index, { jewelry_id: String(product.id), jewelry_variant_id: variant?.id ? String(variant.id) : "", jewelry_unit_price: asNumber(variant?.sale_value || product.sale_value || 0) });
-            }} getMeta={(product) => [product.category, product.material, product.sku].filter(Boolean).join(" · ")} isDisabled={(product) => asArray(product.variants).length ? !asArray(product.variants).some((variant) => asNumber(variant.quantity) > 0) : asNumber(product.inventory_quantity ?? product.quantity) <= 0} />
-            <Select label="Variação" value={item.jewelry_variant_id} onChange={(value) => {
+                  asArray(product.variants).find((option) => asNumber(option.quantity) + asNumber(option.available_to_assemble) > 0) || asArray(product.variants)[0];
+              updateItem(index, { jewelry_id: String(product.id), jewelry_variant_id: variant?.id ? String(variant.id) : "", jewelry_unit_price: asNumber(variant?.sale_value ?? product.sale_value ?? 0) });
+            }} getMeta={(product) => [product.category, product.material, product.sku].filter(Boolean).join(" · ")} isDisabled={(product) => asArray(product.variants).length ? !asArray(product.variants).some((variant) => asNumber(variant.quantity) + asNumber(variant.available_to_assemble) > 0) : asNumber(product.inventory_quantity ?? product.quantity) + asNumber(product.available_to_assemble) <= 0} />
+            <Select key={selectedJewelry?.id ?? "no-jewelry"} label="Variação" value={item.jewelry_variant_id} onChange={(value) => {
               const variant = asArray(selectedJewelry?.variants).find((option) => String(option.id) === String(value));
-              updateItem(index, { jewelry_variant_id: value, jewelry_unit_price: asNumber(variant?.sale_value || selectedJewelry?.sale_value || 0) });
+              updateItem(index, { jewelry_variant_id: value, jewelry_unit_price: asNumber(variant?.sale_value ?? selectedJewelry?.sale_value ?? 0) });
             }}>
               <option value="">Selecione</option>
-              {asArray(selectedJewelry?.variants).filter((variant) => asNumber(variant?.quantity) > 0).map((variant) => (
-                <option key={variant.id} value={variant.id}>{variant.variation_name || variant.sku} · {variant.quantity} un</option>
+              {asArray(selectedJewelry?.variants).filter((variant) => asNumber(variant?.quantity) + asNumber(variant.available_to_assemble) > 0).map((variant) => (
+                <option key={variant.id} value={variant.id}>{variant.variation_name || variant.sku} · {variant.quantity} pronta(s){variant.available_to_assemble > 0 && ` + ${variant.available_to_assemble} para montar`}</option>
               ))}
             </Select>
             <Input type="number" min="1" label="Qtd." required value={item.quantity} onChange={(value) => updateItem(index, { quantity: value })} />
@@ -767,6 +805,7 @@ export function VisualCalendar({ navigationTarget, onOpenSettings, features = []
       <CollapsibleIndicators screenId="agenda">
         <div className="metric-grid">
           <Metric label="Agenda de hoje" value={todayRows.length} />
+          <Metric label="Aguardando WhatsApp" value={todayRows.filter((item) => item.status === WHATSAPP_PENDING).length} />
           <Metric label="Aguardando início" value={todayRows.filter((item) => ["pendente", "confirmado", "chegou"].includes(item.status)).length} />
           <Metric label="Atraso médio" value={`${averageDelay} min`} />
           <Metric label="Cancelamentos/ausências" value={`${cancellationRate}%`} />
@@ -1259,12 +1298,13 @@ export function CalendarEvent({ item, onSelect }) {
       <strong>{item.appointment_time} - {personName(item)}</strong>
       <span>{item.procedure}</span>
       <small>{item.professional_name}</small>
+      {[WHATSAPP_PENDING, "confirmado", "cancelado"].includes(item.status) && <small>{appointmentStatusLabel(item.status)}</small>}
       <div className="event-actions" onClick={(event) => event.stopPropagation()}>
         <RowActions
           actions={[
             !closed && can(currentUser, "appointments.reschedule") && { label: "Remarcar", onClick: () => onSelect?.(item, "reschedule") },
             !closed && can(currentUser, "appointments.cancel") && { label: "Cancelar com resolução", danger: true, onClick: () => onSelect?.(item, "cancel") },
-            !closed && can(currentUser, "appointments.finalize") && { label: "Revisar e finalizar", onClick: () => onSelect?.(item, "finalize") }
+            !closed && item.status !== WHATSAPP_PENDING && can(currentUser, "appointments.finalize") && { label: "Revisar e finalizar", onClick: () => onSelect?.(item, "finalize") }
           ]}
         />
       </div>
@@ -1538,6 +1578,17 @@ function paymentValidation(rows, outstanding) {
 
 const newPaymentRow = (seed = {}) => ({ ...DEFAULT_PAYMENT_ROW, row_key: draftRowKey(), ...seed });
 const DEFAULT_PAYMENT_ROW = { method: "Pix", amount: 0, status: "pago", installments: 1, fee_amount: 0, expected_receipt_date: "", card_fee_table_id: "", fee_policy: "", financial_account_id: "", quoted_charged_amount: 0 };
+
+function PublicBookingStatusHistory({ appointmentId }) {
+  const history = asArray(useFetch(`/appointments/${appointmentId}/public-status-history`).data);
+  if (!history.length) return null;
+  return <div className="stack">
+    <strong>Histórico do agendamento online</strong>
+    <ul>{history.map((event) => <li key={`${event.changed_at}-${event.next_status}`}>
+      {appointmentStatusLabel(event.next_status)} · {formatOperationalTime(event.changed_at)}
+    </li>)}</ul>
+  </div>;
+}
 
 export function AppointmentQuickModal({ appointment, options, services, procedures, onClose, onSaved, features = [], onUpgrade, initialAction = "" }) {
   const initializedAppointment = useRef(null);
@@ -1910,6 +1961,7 @@ export function AppointmentQuickModal({ appointment, options, services, procedur
                 {appointment.professional_name || "Sem profissional"}</p>
               {appointment.arrived_at && <p>Chegada registrada: {formatOperationalTime(appointment.arrived_at)}</p>}
               {appointment.started_at && <p>Atendimento iniciado: {formatOperationalTime(appointment.started_at)}</p>}
+              {appointment.source === "public_booking" && <PublicBookingStatusHistory appointmentId={appointment.id} />}
               {appointment.no_show_at && <p>Ausência registrada: {formatOperationalTime(appointment.no_show_at)}</p>}
             </div>
             <div className="form-grid appointment-schedule-grid">
@@ -2098,7 +2150,7 @@ export function AppointmentQuickModal({ appointment, options, services, procedur
             {/* Finalizado: atalhos de status reabririam o atendimento (estornando
                 comissão) num clique; a reabertura fica só no seletor de status. */}
             {!attended && (
-              <Button variant="secondary" onClick={() => saveAppointment({ status: "confirmado" })}>Confirmar</Button>
+              <Button variant="secondary" onClick={() => saveAppointment({ status: "confirmado" })}>{appointment.status === WHATSAPP_PENDING ? "Confirmar após receber WhatsApp" : "Confirmar"}</Button>
             )}
             {!attended && form.status === "confirmado" && (
               <Button variant="secondary" onClick={() => saveAppointment({ status: "chegou" })}>Registrar chegada</Button>
@@ -2115,7 +2167,7 @@ export function AppointmentQuickModal({ appointment, options, services, procedur
             {canCancel && !["atendido", "cancelado", "nao_compareceu"].includes(form.status) && (
               <Button variant="secondary" onClick={() => setCancellation({ outcome: "no_show", resolution: hasPaidDeposit ? "retain_deposit" : "no_payment", refund_method: "Pix", reason: "" })}>Não compareceu</Button>
             )}
-            {!attended && (
+            {!attended && appointment.status !== WHATSAPP_PENDING && (
               <Button onClick={completeAppointment} disabled={!canFinalize || completing} title={canFinalize ? undefined : "Finalizar exige a permissão de finalizar atendimentos."}>Revisar e finalizar</Button>
             )}
           </div>
@@ -2756,9 +2808,9 @@ export function BookingAdmin({ onBack, initialTab, features = [], onUpgrade }) {
             {safeAppointments.map((item) => (
               <article className="appointment-row" key={item.id}>
                 <div className="time-box"><strong>{item.appointment_time}</strong><span>{formatDate(item.appointment_date)}</span></div>
-                <div><h3>{personName(item)}</h3><p>{requestServiceNames(item)} · {currency.format(item.deposit_value || 0)} de sinal</p><small>{item.professional_name} · {item.whatsapp}</small>{requestAcknowledgementText(item) && <><br /><small>{requestAcknowledgementText(item)}</small></>}</div>
+                <div><h3>{personName(item)}</h3><p>{requestServiceNames(item)} · {currency.format(item.deposit_value || 0)} de sinal</p><small>{item.professional_name} · {item.whatsapp}</small><br /><StatusBadge status={item.status} />{requestAcknowledgementText(item) && <><br /><small>{requestAcknowledgementText(item)}</small></>}</div>
                 <div className="row-actions">
-                  <Button onClick={() => updateRequest(item.id, "confirmado")}>Confirmar</Button>
+                  <Button onClick={() => updateRequest(item.id, "confirmado")}>{item.status === WHATSAPP_PENDING ? "Confirmar após receber WhatsApp" : "Confirmar"}</Button>
                   <Button variant="secondary" className="danger" onClick={() => updateRequest(item.id, "recusado")}>Recusar</Button>
                 </div>
               </article>

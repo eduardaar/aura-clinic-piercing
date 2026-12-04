@@ -126,7 +126,7 @@ test("apresentação do serviço é salva, chega ao agendamento público e a ci�
     assert.equal(acknowledgements[0].service_id, lobulo.json.id);
     assert.match(acknowledgements[0].content_hash, /^[a-f0-9]{64}$/);
 
-    const requests = await api(`/appointments?status=awaiting_deposit_proof`);
+    const requests = await api(`/appointments?status=awaiting_whatsapp_confirmation`);
     assert.equal(requests.status, 200, JSON.stringify(requests.json));
     const listed = (requests.json.items || requests.json).find((item) => item.id === booked.json.id);
     assert.ok(listed, "a solicitação precisa aparecer para a equipe");

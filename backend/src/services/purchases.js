@@ -1,3 +1,6 @@
+import {
+  lockCompositionStock, receiveJewelryPurchase, snapshotJewelryPurchase, splitCompositionCents,
+} from "./jewelryComposition.js";
 import { syncProductInventory } from "./inventory.js";
 import { applyPriceRounding } from "./pricing.js";
 import {
@@ -85,6 +88,8 @@ export function normalizePurchase(body = {}, idempotencyKey = "") {
       }
       : null;
     if (newInventoryItem && !newInventoryItem.name) throw new PurchaseValidationError(`Informe o nome do novo item ${index + 1}.`);
+    const receipt = item.composition_receipt || "auto";
+    if (!["auto", "split", "whole"].includes(receipt)) throw new PurchaseValidationError("Tipo de entrada da composição inválido.");
     const itemType = "product";
     const productId = newInventoryItem ? null : requiredId(item.product_id ?? item.inventory_item_id, `Item de estoque ${index + 1}`);
     const productVariantId = item.product_variant_id ? requiredId(item.product_variant_id, `Variação do item ${index + 1}`) : null;
@@ -93,6 +98,8 @@ export function normalizePurchase(body = {}, idempotencyKey = "") {
     seenTargets.add(target);
     return {
       item_type: itemType,
+      composition_receipt: receipt,
+      composition_weights: item.composition_weights,
       purchase_purpose: item.purchase_purpose === "consumption" || item.item_type === "consumable" || newInventoryItem?.kind === "consumable" ? "consumption" : "resale",
       stock_conversion_factor: conversion,
       purchase_unit: String(item.purchase_unit || "").trim(),
@@ -282,12 +289,18 @@ async function confirmPurchaseLocked(tx, purchase, userId) {
   if (!items.length) throw new PurchaseValidationError("A compra não possui itens.");
 
   const touchedProducts = new Set();
-  for (const item of items) {
+  const allocatesCompositions = items.some((item) => item.composition_snapshot);
+  if (allocatesCompositions) await lockCompositionStock(tx);
+  const allocatedTotals = allocatesCompositions
+    ? splitCompositionCents(moneyToCents(purchase.total_value), items.map((item) => moneyToCents(item.line_total)))
+    : [];
+  for (const [index, item] of items.entries()) {
     const product = await tx.get("SELECT * FROM jewelry_inventory WHERE id = ? FOR UPDATE", [item.product_id]);
     if (!product || product.status === "arquivado") throw new PurchaseValidationError(`Item ${item.product_id} não está disponível para entrada.`, 409);
-    if (!product.track_stock) continue;
+    if (!product.track_stock && !item.composition_snapshot) continue;
     const factor = Number(item.stock_conversion_factor || product.purchase_to_stock_factor || 1);
     const stockQuantity = Number(item.quantity) * factor;
+    if (await receiveJewelryPurchase(tx, purchase, item, stockQuantity, allocatedTotals[index], userId || purchase.created_by_user_id)) continue;
     const incomingTotalCents = Number(item.quantity) * moneyToCents(item.unit_cost, "Custo da compra");
     const incomingStockUnitCostCents = Math.round(moneyToCents(item.unit_cost, "Custo da compra") / factor);
     if (item.product_variant_id) {
@@ -436,20 +449,26 @@ export async function createPurchase(db, body, { idempotencyKey = "", userId = n
         purchase.discount_cents / 100, purchase.total_cents / 100,
         purchase.idempotency_key, purchase.notes, userId, purchase.description
       ]);
+      if (purchase.items.some((item) => item.composition_receipt !== "whole" || item.composition_weights))
+        await lockCompositionStock(tx);
       for (const item of purchase.items) {
         const inventory = await tx.get(
           "SELECT purchase_to_stock_factor,purchase_unit,stock_unit FROM jewelry_inventory WHERE id=?",
           [item.product_id],
         );
+        const compositionSnapshot = await snapshotJewelryPurchase(
+          tx, item.product_id, item.product_variant_id, item.composition_receipt, item.composition_weights,
+        );
         await tx.run(`
           INSERT INTO purchase_order_items
-          (purchase_order_id, item_type, product_id, product_variant_id, quantity, unit_cost, line_total, batch_code, expiry_date,stock_conversion_factor,purchase_unit,stock_unit,purchase_purpose)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,?,?,?,?)
+          (purchase_order_id, item_type, product_id, product_variant_id, quantity, unit_cost, line_total, batch_code, expiry_date,stock_conversion_factor,purchase_unit,stock_unit,purchase_purpose,composition_snapshot)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,?,?,?,?,?)
         `, [inserted.returnedId, item.item_type, item.product_id, item.product_variant_id, item.quantity, item.unit_cost_cents / 100, item.line_total_cents / 100, item.batch_code, item.expiry_date,
             item.stock_conversion_factor || inventory.purchase_to_stock_factor || 1,
             item.purchase_unit || inventory.purchase_unit,
             inventory.stock_unit,
             item.purchase_purpose,
+            compositionSnapshot,
           ]);
       }
       await registerPurchaseFiscalDocument(tx, inserted.returnedId, fiscalDocument, userId);

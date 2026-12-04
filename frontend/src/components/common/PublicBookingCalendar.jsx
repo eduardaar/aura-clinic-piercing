@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { publicApiFetch } from "../../lib/api";
+import { bookingLinkError, publicBookingStart } from "../../lib/publicBooking";
 import { localDateValue } from "../../lib/utils";
 
-/** @param {{ serviceId: any, serviceIds?: any[], professionalId: any, value: string, onChange: (date: string) => void }} props */
-export function PublicBookingCalendar({ serviceId, serviceIds = [], professionalId, value, onChange }) {
-  const currentMonth = localDateValue(new Date()).slice(0, 7);
+/** @param {{ serviceId: any, serviceIds?: any[], professionalId: any, value: string, onChange: (date: string) => void, bookingLink?: string | null, onLinkError?: (error: any) => void }} props */
+export function PublicBookingCalendar({ serviceId, serviceIds = [], professionalId, value, onChange, bookingLink = null, onLinkError }) {
+  const currentMonth = publicBookingStart().slice(0, 7);
   const [month, setMonth] = useState(value?.slice(0, 7) || currentMonth);
   const [result, setResult] = useState({ key: "", dates: [], error: "" });
   const selection = serviceIds.length ? serviceIds.join(",") : String(serviceId || "");
@@ -27,8 +28,11 @@ export function PublicBookingCalendar({ serviceId, serviceIds = [], professional
           professional_id: String(professionalId),
           month,
         });
-        const response = await publicApiFetch(`/booking/dates?${params}`);
+        const response = await publicApiFetch(`/booking/dates?${params}`, {
+          headers: bookingLink === null ? undefined : { "X-Booking-Link": bookingLink },
+        });
         const json = await response.json();
+        if (!cancelled && bookingLinkError(json.code)) onLinkError?.(json);
         if (!response.ok) throw new Error(json.error || "Não foi possível carregar as datas.");
         if (!cancelled) setResult({ key, dates: Array.isArray(json.dates) ? json.dates : [], error: "" });
       } catch (error) {
@@ -38,7 +42,7 @@ export function PublicBookingCalendar({ serviceId, serviceIds = [], professional
     return () => {
       cancelled = true;
     };
-  }, [primaryService, selection, professionalId, month, key]);
+  }, [primaryService, selection, professionalId, month, key, bookingLink, onLinkError]);
 
   function moveMonth(offset) {
     const date = new Date(`${month}-01T12:00:00`);

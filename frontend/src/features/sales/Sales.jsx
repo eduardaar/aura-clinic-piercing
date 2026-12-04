@@ -287,8 +287,16 @@ export function SalesWorkspace({ features = [], onUpgrade, initialView = "histor
     const variant =
       matchedVariant ||
       asArray(product?.variants).find((option) => Number(option.quantity || 0) > 0) || asArray(product?.variants)[0];
-    const unitPrice = Number(variant?.sale_value || product?.sale_value || 0);
+    const unitPrice = Number(variant?.sale_value ?? product?.sale_value ?? 0);
     const availableStock = variant ? Number(variant.quantity || 0) : Number(product?.inventory_quantity ?? product?.quantity ?? 0);
+    const selectedStockKey = variant ? `variant:${variant.id}` : `product:${product.id}`;
+    const reservedStock = items
+      .filter((item) => item.stock_key === selectedStockKey)
+      .reduce((total, item) => total + Number(item.quantity || 0), 0);
+    if (reservedStock >= availableStock) {
+      setError(`Todo o estoque disponível de ${variant?.variation_name || product.name} já está nesta venda.`);
+      return;
+    }
     const rowKey = crypto.randomUUID?.() || `sale-${Date.now()}-${Math.random()}`;
     setLine({ ...defaultSalesLine(), item_type: "produto", product_id: String(product.id), product_variant_id: variant?.id ? String(variant.id) : "", unit_price: unitPrice });
     // Escolher a joia já coloca 1 un. no carrinho. A linha passa a EDITAR esse
@@ -301,7 +309,7 @@ export function SalesWorkspace({ features = [], onUpgrade, initialView = "histor
       item_name: variant ? `${product.name} - ${variant.variation_name || variant.sku}` : product.name,
       quantity: 1, product_variant_id: variant ? Number(variant.id) : null,
       variation_name: variant?.variation_name || variant?.sku || "",
-      stock_key: variant ? `variant:${variant.id}` : `product:${product.id}`,
+      stock_key: selectedStockKey,
       available_stock: availableStock, unit_price: unitPrice, notes: ""
     }]);
     resetQuote();
@@ -998,14 +1006,14 @@ export function SalesWorkspace({ features = [], onUpgrade, initialView = "histor
               <span>Escolha o item, a quantidade e o valor.</span>
             </div>
             <div className="form-grid">
-              <SmartCombobox label="Joia" value={line.product_id} options={safeJewelry} onChange={(value) => { if (!value) setLine({ ...defaultSalesLine(), item_type: "produto" }); }} onSelect={addSelectedJewelry} getMeta={(item) => [item.category, item.material, item.sku].filter(Boolean).join(" · ")} isDisabled={(item) => asArray(item.variants).length ? !asArray(item.variants).some((variant) => Number(variant.quantity || 0) > 0) : Number(item.inventory_quantity ?? item.quantity ?? 0) <= 0} />
+              <SmartCombobox label="Joia" showVariants selectedVariantId={line.product_variant_id} value={line.product_id} options={safeJewelry} onChange={(value) => { if (!value) setLine({ ...defaultSalesLine(), item_type: "produto" }); }} onSelect={addSelectedJewelry} getMeta={(item) => [item.category, item.material, item.sku].filter(Boolean).join(" · ")} isDisabled={(item) => asArray(item.variants).length ? !asArray(item.variants).some((variant) => Number(variant.quantity || 0) > 0) : Number(item.inventory_quantity ?? item.quantity ?? 0) <= 0} />
               {
-                        <Select label="Variação" value={line.product_variant_id} onChange={(value) => {
+                        <Select key={selectedProduct?.id ?? "no-jewelry"} label="Variação" value={line.product_variant_id} onChange={(value) => {
                   const variant = selectedVariants.find((item) => String(item.id) === String(value));
                   setLine({
                     ...line,
                     product_variant_id: value,
-                    unit_price: variant?.sale_value || selectedProduct?.sale_value || line.unit_price
+                    unit_price: variant?.sale_value ?? selectedProduct?.sale_value ?? line.unit_price
                   });
                 }}>
                   <option value="">Sem variação</option>

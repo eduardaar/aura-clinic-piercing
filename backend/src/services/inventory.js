@@ -1,3 +1,4 @@
+import { storage } from "./storage/index.js";
 // Serviços de estoque de joalherias: variações, SKUs, sincronização de inventário.
 import {
   aggregateVariantStatus,
@@ -169,7 +170,10 @@ export async function attachVariants(db, products = []) {
     return map;
   }, new Map());
   const images = await db.all(
-    `SELECT pi.*
+    `SELECT pi.*, EXISTS (
+        SELECT 1 FROM platform.tenants t WHERE COALESCE(NULLIF(t.schema_name,''),'tenant_' || t.id)=current_schema()
+          AND split_part(pi.storage_key,'/',1)='tenant_' || t.id
+     ) AS own_storage_key
      FROM product_images pi
      LEFT JOIN jewelry_variants v ON v.id = pi.variation_id
      WHERE pi.product_id IN (${placeholders})
@@ -177,14 +181,20 @@ export async function attachVariants(db, products = []) {
      ORDER BY pi.product_id, pi.variation_id NULLS FIRST, pi.sort_order, pi.id`,
     ids
   ).catch(() => []);
-  const imagesByProduct = images.reduce((map, image) => {
+  const recoveredImages = images.map(({ own_storage_key, ...image }) => {
+    if (!own_storage_key || !/^tenant_\d+\/(joias|catalogo|catalog|geral)\/[A-Za-z0-9._-]+$/.test(image.storage_key || "")) return image;
+    const url = storage.publicUrl(image.storage_key);
+    return { ...image, image_url: cleanImageUrl(image.image_url) || url,
+      ...(url && url !== image.image_url ? { fallback_image_url: url } : {}) };
+  });
+  const imagesByProduct = recoveredImages.reduce((map, image) => {
     if (!image.variation_id) {
       if (!map.has(image.product_id)) map.set(image.product_id, []);
       map.get(image.product_id).push(image);
     }
     return map;
   }, new Map());
-  const imagesByVariant = images.reduce((map, image) => {
+  const imagesByVariant = recoveredImages.reduce((map, image) => {
     if (image.variation_id) {
       if (!map.has(image.variation_id)) map.set(image.variation_id, []);
       map.get(image.variation_id).push(image);
@@ -196,13 +206,19 @@ export async function attachVariants(db, products = []) {
     const primaryImage = productImages.find((image) => Number(image.is_primary)) || productImages[0] || null;
     const productVariants = (byProduct.get(product.id) || []).map((variant) => {
       const variantImages = imagesByVariant.get(variant.id) || [];
+      const variantImage = cleanImageUrl(variantImages.find((image) => Number(image.is_primary))?.image_url)
+        || cleanImageUrl(variantImages[0]?.image_url);
       return {
         ...variant,
         images: variantImages.filter((image) => cleanImageUrl(image.image_url)),
-        image_url: cleanImageUrl(variantImages.find((image) => Number(image.is_primary))?.image_url) || cleanImageUrl(variantImages[0]?.image_url) || cleanImageUrl(primaryImage?.image_url) || cleanImageUrl(product.image_url) || cleanImageUrl(product.photo_url)
+        variant_image_url: variantImage,
+        image_url: variantImage || cleanImageUrl(primaryImage?.image_url) || cleanImageUrl(product.image_url) || cleanImageUrl(product.photo_url)
       };
     });
-    const quantity = productVariants.reduce((sum, variant) => sum + Number(variant.quantity || 0), 0);
+    const usesStandaloneStock = !productVariants.length && Boolean(product.composition_kind && product.composition_kind !== "unit");
+    const quantity = usesStandaloneStock
+      ? Number(product.quantity || 0)
+      : productVariants.reduce((sum, variant) => sum + Number(variant.quantity || 0), 0);
     const saleValues = productVariants.map((variant) => Number(variant.sale_value || 0)).filter((value) => value > 0);
     const costValue = productVariants.reduce((sum, variant) => sum + Number(variant.cost_value || 0) * Number(variant.quantity || 0), 0);
     const unique = (field) => [...new Set(productVariants.map((variant) => variant[field]).filter(Boolean))].join(", ");
@@ -225,7 +241,7 @@ export async function attachVariants(db, products = []) {
       diameter: unique("diameter"),
       thread_type: unique("thread_type") || product.thread_type,
       supplier: unique("supplier") || product.supplier,
-      status: product.status === "arquivado" ? "arquivado" : aggregateVariantStatus(productVariants)
+      status: product.status === "arquivado" || usesStandaloneStock ? product.status : aggregateVariantStatus(productVariants)
     };
   });
 }
@@ -428,8 +444,11 @@ export async function replaceJewelryVariants(db, jewelryId, variants = []) {
       `SELECT
         (SELECT COUNT(*) FROM stock_movements WHERE variant_id = ?) +
         (SELECT COUNT(*) FROM appointments WHERE jewelry_variant_id = ?) +
-        (SELECT COUNT(*) FROM sales_order_items WHERE product_variant_id = ?) AS count`,
-      [variant.id, variant.id, variant.id]
+        (SELECT COUNT(*) FROM sales_order_items WHERE product_variant_id = ?) +
+        (SELECT COUNT(*) FROM jewelry_compositions WHERE variant_id = ?) +
+        (SELECT COUNT(*) FROM jewelry_composition_components WHERE variant_id = ?) +
+        (SELECT COUNT(*) FROM jewelry_composition_operations WHERE variant_id = ?) AS count`,
+      Array(6).fill(variant.id)
     );
     if (Number(used.count || 0) > 0) {
       await db.run("UPDATE jewelry_variants SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?", [variant.id]);

@@ -12,7 +12,7 @@ const PERIOD_FILTERS = [filter("from", "De", "date"), filter("to", "Até", "date
 const STATUS_FILTER = filter("status", "Status", "text");
 const PROFESSIONAL_FILTER = filter("professional_id", "Profissional", "professional");
 const APPOINTMENT_STATUS_FILTER = filter("status", "Status", "select", [
-  option("pendente", "Pendente"), option("awaiting_deposit_proof", "Aguardando comprovante"), option("confirmado", "Confirmado"),
+  option("pendente", "Pendente"), option("awaiting_deposit_proof", "Aguardando comprovante"), option("awaiting_whatsapp_confirmation", "Aguardando WhatsApp"), option("confirmado", "Confirmado"),
   option("chegou", "Chegou"), option("em_atendimento", "Em atendimento"), option("atendido", "Atendido"),
   option("cancelado", "Cancelado"), option("nao_compareceu", "Não compareceu"), option("remarcado", "Remarcado"), option("recusado", "Recusado")
 ]);
@@ -324,7 +324,7 @@ export const REPORT_VALUE_LABELS = Object.freeze({
   payment: "Pagamento", service_execution: "Atendimento", sales_order: "Venda", appointment_cancellation: "Cancelamento",
   purchase_order: "Compra", recurrence: "Recorrência", manual: "Manual",
   pendente: "Pendente", confirmado: "Confirmado", pago: "Pago", cancelado: "Cancelado", recusado: "Recusado",
-  remarcado: "Remarcado", atendido: "Atendido", nao_compareceu: "Não compareceu", awaiting_deposit_proof: "Aguardando comprovante",
+  remarcado: "Remarcado", atendido: "Atendido", nao_compareceu: "Não compareceu", awaiting_deposit_proof: "Aguardando comprovante", awaiting_whatsapp_confirmation: "Aguardando confirmação pelo WhatsApp",
   estornado: "Estornado", credito_aplicado: "Crédito aplicado", aberta: "Aberta", concluida: "Concluída", cancelada: "Cancelada",
   devolvida: "Devolvida", ativo: "Ativo", anulado: "Anulado", ativa: "Ativa", estornada: "Estornada",
   aprovado: "Aprovado", reprovado: "Reprovado", nao_informado: "Não informado", acrescimo: "Acréscimo", abatimento: "Abatimento",

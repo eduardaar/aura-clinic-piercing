@@ -47,7 +47,7 @@ test("datas, horários e envio consideram todos os serviços e respeitam disponi
     }
     const professional = await api("/professionals", {
       method: "POST",
-      body: { name: "Profissional habilitada", service_ids: services.map((service) => service.id) },
+      body: { whatsapp: "11988881111", name: "Profissional habilitada", service_ids: services.map((service) => service.id) },
     });
     assert.equal(professional.status, 201, JSON.stringify(professional.json));
     const id = professional.json.id;

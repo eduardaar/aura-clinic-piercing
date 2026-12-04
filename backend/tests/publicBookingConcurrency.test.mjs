@@ -12,7 +12,7 @@ before(async () => {
   const service = await api("/services", { name: "Avaliação QA", duration_minutes: 30, price: 30, deposit_value: 0, active_online_booking: true });
   assert.equal(service.status, 201);
   ctx.service = service.json.id;
-  const professional = await api("/professionals", { name: "Profissional QA", service_ids: [ctx.service] });
+  const professional = await api("/professionals", { name: "Profissional QA", whatsapp: "11988881111", service_ids: [ctx.service] });
   assert.equal(professional.status, 201);
   ctx.professional = professional.json.id;
   assert.equal((await api("/availability/generate-weekly", { professional_id: ctx.professional, weekdays: [0, 1, 2, 3, 4, 5, 6], start_time: "09:00", end_time: "18:00", buffer_minutes: 0 })).status, 201);

@@ -376,7 +376,7 @@ test("3g. agenda publica gera slots reais, respeita almoco, domingo, bloqueios e
   assert.ok(releasedSlots.json.slots.some((slot) => slot.time === "09:00"), "cancelamento deve liberar o horario publico");
 });
 
-test("3h. agendamento publico cria solicitacao aguardando sinal, evita duplicidade e gera notificacao", async () => {
+test("3h. agendamento publico aguarda validação pelo WhatsApp, evita duplicidade e gera notificacao", async () => {
   await ensureBookingReadyForTests();
   const publicJewelry = await api("/jewelry", {
     method: "POST",
@@ -425,7 +425,7 @@ test("3h. agendamento publico cria solicitacao aguardando sinal, evita duplicida
   };
   const create = await req(`/booking/requests?t=${ctx.slug}`, { method: "POST", body });
   assert.equal(create.status, 201, JSON.stringify(create.json));
-  assert.equal(create.json.status, "awaiting_deposit_proof");
+  assert.equal(create.json.status, "awaiting_whatsapp_confirmation");
   assert.equal(create.json.source, "public_booking");
   assert.equal(Number(create.json.deposit_value), 40);
   assert.equal(Number(create.json.jewelry_id), Number(ctx.publicJewelryId));

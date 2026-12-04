@@ -13,6 +13,7 @@ import { ANODIZATION_COLOR_OPTIONS, JEWELRY_CATEGORY_OPTIONS, JEWELRY_LENGTH_OPT
 import { catalogFilterOptions, cleanDisplayText, elegantProductName, splitColorOptions } from "../../features/catalog/catalogUtils";
 import { catalogImageUrl, currency, inventoryStatusClass, inventoryStatusLabel, inventoryStockState, jewelrySkuBase } from "../../features/shared/helpers";
 import { CatalogCustomization } from "../../pages/CatalogCustomization";
+import { JewelryCompositionEditor, JewelryCompositionWorkspace } from "./JewelryCompositions";
 import { SmartCombobox } from "../../components/common/SmartCombobox";
 
 function normalizeManagedCategory(item = {}, index = 0) {
@@ -136,7 +137,7 @@ export function Inventory2({ initialTab = "produtos" }) {
   // inteligência de estoque e os alertas do painel — invalidar só a consulta
   // atual deixava o resto exibindo o saldo anterior.
   const invalidate = useApiInvalidate();
-  const refreshJewelry = () => invalidate("/jewelry", "/inventory", "/dashboard");
+  const refreshJewelry = () => invalidate("/jewelry", "/inventory", "/options", "/dashboard");
   const refreshOptions = () => invalidate("/options");
   const refreshIntelligence = () => invalidate("/inventory/intelligence");
   const refreshSuggestions = () => invalidate("/inventory/suggestions");
@@ -227,6 +228,7 @@ const allVariants = asArray(allJewelry).flatMap((item) =>
     { id: "vendaveis", label: "Produtos para venda", icon: LayoutGrid },
     { id: "materiais", label: "Materiais de procedimento", icon: ListFilter },
     { id: "kits", label: "Kits de consumo", icon: ListFilter },
+    { id: "composicoes", label: "Composições", icon: LayoutGrid },
     { id: "lotes", label: "Lotes e validades", icon: CheckCircle2 },
     { id: "movimentacoes", label: "Movimentações", icon: Table2 },
     { id: "inteligencia", label: "Inteligência", icon: SlidersHorizontal }
@@ -385,7 +387,7 @@ const allVariants = asArray(allJewelry).flatMap((item) =>
               { key: "expiry_date", label: "Validade", render: (item) => (item.expiry_date ? formatDate(item.expiry_date) : "Sem validade"),
                 },
               { key: "remaining_quantity", label: "Saldo do lote", render: (item) => `${item.remaining_quantity} ${item.stock_unit || "un"}` },
-              { key: "unit_cost", label: "Custo", render: (item) => currency.format(item.unit_cost || 0) }
+              { key: "unit_cost", label: "Custo", render: (item) => item.unit_cost == null ? "—" : currency.format(item.unit_cost) }
             ]} empty="Nenhum item controla lote ou validade." />
           )}
 
@@ -398,6 +400,8 @@ const allVariants = asArray(allJewelry).flatMap((item) =>
               { key: "notes", label: "Origem / observação", render: (item) => item.notes || "—" }
             ]} empty="Nenhuma movimentação registrada." />
           )}
+
+          {sectionTab === "composicoes" && <JewelryCompositionWorkspace onEdit={openProduct} />}
 
           {sectionTab === "kits" && (
             <div className="inventory-section-card">
@@ -1006,6 +1010,7 @@ export function JewelryEditor({ materialMode = false, suppliers = [], options, c
           ["dados", "Dados"],
           ["variacoes", `Variações (${form.variants.length})`],
           ["movimentacao", "Movimentação"],
+          ...(editing && can(readStoredSession()?.user || {}, "inventory.edit") ? [["composicao", "Composição"]] : []),
           ["comercial", "Comercial"],
           ["virtual", "Catálogo"]
         ].map(([id, label]) => (
@@ -1172,6 +1177,10 @@ export function JewelryEditor({ materialMode = false, suppliers = [], options, c
             />
           )}
         </div>
+      )}
+
+      {editorTab === "composicao" && editing && (
+        <JewelryCompositionEditor item={editing} />
       )}
 
       {editorTab === "movimentacao" && (

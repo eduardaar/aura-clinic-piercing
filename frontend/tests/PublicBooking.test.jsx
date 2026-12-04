@@ -22,7 +22,7 @@ const profissional = { id: 7, name: "Eduarda", specialty: "Body piercer", servic
 // é assim que o link do catálogo entra no formulário, e é o que evita ter de
 // clicar pelas cinco etapas em cada teste.
 function abrirNaEtapaDeDados() {
-  window.history.replaceState({}, "", "/agendar?t=aura-clinic&service_id=1&professional_id=7&appointment_date=2026-09-10&appointment_time=10:00");
+  window.history.replaceState({}, "", "/agendar?t=aura-clinic&service_id=1&professional_id=7&appointment_date=2099-09-10&appointment_time=10:00");
 }
 
 function mockApi({ gatewayEnabled }) {

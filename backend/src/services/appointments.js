@@ -1,3 +1,5 @@
+import { bookingMinimumStart } from "./publicBookingAccess.js";
+import { consumeJewelryComposition, lockCompositionStock, reverseJewelryCompositionUse } from "./jewelryComposition.js";
 import { normalizeCompletionPayments } from "./completionPayments.js";
 import { applyConfiguredCardFee } from "./cardFees.js";
 import { accountSelection } from "./financialAccounts.js";
@@ -460,7 +462,7 @@ export async function bookingCalendarContext(db, { professionalId, from, to }) {
     [professionalId],
   );
   const appointments = await db.all(
-    `SELECT appointment_date, appointment_time, end_time, service_rules_snapshot FROM appointments
+    `SELECT id, appointment_date, appointment_time, end_time, service_rules_snapshot FROM appointments
       WHERE professional_id = ? AND appointment_date >= ? AND appointment_date <= ?
       AND status NOT IN ('cancelado', 'recusado', 'remarcado', 'nao_compareceu')`,
     [professionalId, from, to],
@@ -473,7 +475,7 @@ export async function bookingCalendarContext(db, { professionalId, from, to }) {
   return { availability, appointments, blocks, publicAvailability };
 }
 
-export async function availableBookingSlots(db, { service, professionalId, date, now = new Date(), calendarContext }) {
+export async function availableBookingSlots(db, { service, professionalId, date, now = new Date(), calendarContext, publicBooking = false, confirmingAppointmentId = null }) {
   if (!validBookingDate(date)) return [];
   const releases = calendarContext?.publicAvailability || (await getPublicAvailability(db, professionalId));
   const weekday = new Date(`${date}T12:00:00`).getDay();
@@ -484,12 +486,13 @@ export async function availableBookingSlots(db, { service, professionalId, date,
     [professionalId, weekday]
   );
   const appointments = calendarContext
-    ? calendarContext.appointments.filter((row) => String(row.appointment_date).slice(0, 10) === date)
+    ? calendarContext.appointments.filter((row) => String(row.appointment_date).slice(0, 10) === date && row.id !== confirmingAppointmentId)
     : await db.all(
     `SELECT appointment_time, end_time, service_rules_snapshot
      FROM appointments
-     WHERE professional_id = ? AND appointment_date = ? AND status NOT IN ('cancelado', 'recusado', 'remarcado', 'nao_compareceu')`,
-    [professionalId, date]
+     WHERE professional_id = ? AND appointment_date = ? AND (?::int IS NULL OR id<>?::int)
+       AND status NOT IN ('cancelado', 'recusado', 'remarcado', 'nao_compareceu')`,
+    [professionalId, date, confirmingAppointmentId, confirmingAppointmentId]
   );
   const blocks = calendarContext
     ? calendarContext.blocks.filter(
@@ -540,7 +543,9 @@ export async function availableBookingSlots(db, { service, professionalId, date,
     : availabilityWindows;
   const slots = [];
   const serviceInterval = Math.max(0, Number(service.scheduling_interval_minutes || 0));
-  const minimumStart = localTimestamp(new Date(now.getTime() + Math.max(0, Number(service.minimum_advance_minutes || 0)) * 60_000));
+  const minimumStart = confirmingAppointmentId ? localTimestamp(now) : publicBooking
+    ? bookingMinimumStart(now, service.minimum_advance_minutes)
+    : localTimestamp(new Date(now.getTime() + Math.max(0, Number(service.minimum_advance_minutes || 0)) * 60_000));
   for (const window of releasedWindows) {
     const duration = Number(service.duration_minutes || window.duration_minutes || 40);
     const interval = Math.max(serviceInterval, Number(window.buffer_minutes || 0));
@@ -681,44 +686,6 @@ function clientTaxId(body) {
   return String(raw).replace(/\D/g, "");
 }
 
-async function deductLegacyJewelryStock(db, appointmentId) {
-  const appointment = await db.get("SELECT * FROM appointments WHERE id = ?", [appointmentId]);
-  if (!appointment?.jewelry_id || appointment.stock_deducted) return;
-  let variantId = appointment.jewelry_variant_id;
-  if (!variantId) {
-    const firstAvailable = await db.get(
-      "SELECT id FROM jewelry_variants WHERE jewelry_id = ? AND is_active = 1 AND quantity > 0 ORDER BY id LIMIT 1",
-      [appointment.jewelry_id]
-    );
-    variantId = firstAvailable?.id;
-  }
-  if (variantId) {
-    const variant = await db.get("SELECT * FROM jewelry_variants WHERE id = ? FOR UPDATE", [variantId]);
-    const nextQuantity = Number(variant.quantity || 0) - 1;
-    if (nextQuantity < 0) throw new Error(`Estoque insuficiente para concluir o atendimento #${appointmentId}.`);
-    await db.run(
-      "UPDATE jewelry_variants SET quantity = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-      [nextQuantity, variantStatus(nextQuantity, variant.low_stock_threshold), variantId]
-    );
-    await db.run(
-      "INSERT INTO stock_movements (jewelry_id, variant_id, movement_type, quantity, notes) VALUES (?, ?, 'Saída', 1, ?)",
-      [appointment.jewelry_id, variantId, `Baixa automática do atendimento #${appointmentId}`]
-    );
-    await db.run("UPDATE appointments SET jewelry_variant_id = ? WHERE id = ?", [variantId, appointmentId]);
-    await syncProductInventory(db, appointment.jewelry_id);
-  } else {
-    const product = await db.get("SELECT * FROM jewelry_inventory WHERE id = ? FOR UPDATE", [appointment.jewelry_id]);
-    if (!product || Number(product.quantity || 0) < 1) throw new Error(`Estoque insuficiente para concluir o atendimento #${appointmentId}.`);
-    const nextQuantity = Number(product.quantity) - 1;
-    await db.run("UPDATE jewelry_inventory SET quantity=?, status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", [nextQuantity, variantStatus(nextQuantity, product.low_stock_threshold), product.id]);
-    await db.run(
-      "INSERT INTO stock_movements (jewelry_id, movement_type, quantity, notes) VALUES (?, 'Saida', 1, ?)",
-      [product.id, `Baixa automatica do atendimento #${appointmentId}`]
-    );
-  }
-  await db.run("UPDATE appointments SET stock_deducted = 1 WHERE id = ?", [appointmentId]);
-}
-
 async function appointmentStockItems(db, appointment) {
   const items = await db.all("SELECT * FROM appointment_items WHERE appointment_id = ? AND jewelry_id IS NOT NULL", [appointment.id]);
   if (items.length) return items;
@@ -730,15 +697,21 @@ async function appointmentStockItems(db, appointment) {
   }] : [];
 }
 
-export async function deductJewelryStock(db, appointmentId) {
-  const appointment = await db.get("SELECT * FROM appointments WHERE id = ?", [appointmentId]);
+export async function deductJewelryStock(db, appointmentId, userId = null) {
+  const appointment = await db.get("SELECT * FROM appointments WHERE id = ? FOR UPDATE", [appointmentId]);
   if (!appointment || appointment.stock_deducted) return;
   const items = await appointmentStockItems(db, appointment);
   if (!items.length) {
     await db.run("UPDATE appointments SET stock_deducted = 1 WHERE id = ?", [appointmentId]);
     return;
   }
+  const hasComposition = await db.get(
+    "SELECT id FROM jewelry_inventory WHERE id=ANY(?::int[]) AND composition_kind<>'unit' LIMIT 1",
+    [items.map((item) => item.jewelry_id)],
+  );
+  if (hasComposition) await lockCompositionStock(db);
   for (const item of items) {
+    if (hasComposition && await consumeJewelryComposition(db, appointment, item, userId)) continue;
     let variantId = item.jewelry_variant_id;
     if (!variantId) {
       const firstAvailable = await db.get(
@@ -747,13 +720,25 @@ export async function deductJewelryStock(db, appointmentId) {
       );
       variantId = firstAvailable?.id;
     }
+    const quantity = Math.max(1, Number(item.quantity || 1));
     if (!variantId) {
-      await deductLegacyJewelryStock(db, appointmentId);
+      const product = await db.get("SELECT * FROM jewelry_inventory WHERE id=? FOR UPDATE", [item.jewelry_id]);
+      if (!product || Number(product.quantity) < quantity || await db.get(
+        "SELECT id FROM jewelry_variants WHERE jewelry_id=? AND is_active=1 LIMIT 1", [item.jewelry_id],
+      )) throw new Error(`Estoque insuficiente para concluir o atendimento #${appointmentId}.`);
+      const nextQuantity = Number(product.quantity) - quantity;
+      await db.run("UPDATE jewelry_inventory SET quantity=?, status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", [
+        nextQuantity, variantStatus(nextQuantity, product.low_stock_threshold), product.id,
+      ]);
+      await db.run("INSERT INTO stock_movements (jewelry_id, movement_type, quantity, notes) VALUES (?, 'Saida', ?, ?)", [
+        product.id, quantity, `Baixa automatica do atendimento #${appointmentId}`,
+      ]);
       continue;
     }
-    const variant = await db.get("SELECT * FROM jewelry_variants WHERE id = ? FOR UPDATE", [variantId]);
-    if (!variant) continue;
-    const quantity = Math.max(1, Number(item.quantity || 1));
+    const variant = await db.get("SELECT * FROM jewelry_variants WHERE id=? AND jewelry_id=? AND is_active=1 FOR UPDATE", [
+      variantId, item.jewelry_id,
+    ]);
+    if (!variant) throw new Error("A variação selecionada para o atendimento está indisponível.");
     const nextQuantity = Number(variant.quantity || 0) - quantity;
     if (nextQuantity < 0) {
       throw new Error(`Estoque insuficiente para concluir o atendimento #${appointmentId}: ${quantity} un. solicitada(s), ${Number(variant.quantity || 0)} disponível(is).`);
@@ -766,19 +751,30 @@ export async function deductJewelryStock(db, appointmentId) {
       "INSERT INTO stock_movements (jewelry_id, variant_id, movement_type, quantity, notes) VALUES (?, ?, 'Saida', ?, ?)",
       [item.jewelry_id, variantId, quantity, `Baixa automatica do atendimento #${appointmentId}`]
     );
-    if (item.id && !item.jewelry_variant_id) {
-      await db.run("UPDATE appointment_items SET jewelry_variant_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", [variantId, item.id]);
+    if (!item.jewelry_variant_id) {
+      if (item.id) {
+        await db.run("UPDATE appointment_items SET jewelry_variant_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", [variantId, item.id]);
+      } else {
+        await db.run("UPDATE appointments SET jewelry_variant_id=? WHERE id=?", [variantId, appointmentId]);
+      }
     }
     await syncProductInventory(db, item.jewelry_id);
   }
   await db.run("UPDATE appointments SET stock_deducted = 1 WHERE id = ?", [appointmentId]);
 }
 
-export async function restoreJewelryStock(db, appointmentId) {
+export async function restoreJewelryStock(db, appointmentId, userId = null) {
   const appointment = await db.get("SELECT * FROM appointments WHERE id = ? FOR UPDATE", [appointmentId]);
   if (!appointment || !appointment.stock_deducted) return;
   const items = await appointmentStockItems(db, appointment);
+  const hasComposition = await db.get(
+    "SELECT id FROM jewelry_composition_operations WHERE appointment_id=? AND kind='use' AND reversed_at IS NULL LIMIT 1",
+    [appointmentId],
+  );
+  if (hasComposition) await lockCompositionStock(db);
+  const restored = hasComposition ? await reverseJewelryCompositionUse(db, appointmentId, userId) : new Set();
   for (const item of items) {
+    if (restored.has(item.id ?? null)) continue;
     const quantity = Math.max(1, Number(item.quantity || 1));
     if (item.jewelry_variant_id) {
       const variant = await db.get("SELECT * FROM jewelry_variants WHERE id = ? FOR UPDATE", [item.jewelry_variant_id]);

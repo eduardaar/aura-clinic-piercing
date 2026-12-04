@@ -68,7 +68,7 @@ export async function cancelAppointmentWithResolution(db, appointmentId, body = 
     }
     await tx.run("UPDATE payments SET status='cancelado' WHERE appointment_id=? AND status NOT IN ('pago','confirmado','refunded')", [appointment.id]);
     if (appointment.status === "atendido") {
-      await restoreJewelryStock(tx, appointment.id);
+      await restoreJewelryStock(tx, appointment.id, userId);
       await restoreAppointmentConsumptions(tx, appointment.id, userId, `Cancelamento #${created.returnedId}: ${reason}`);
     }
     await cancelServiceExecution(tx, appointment.id, reason);

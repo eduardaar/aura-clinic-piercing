@@ -306,9 +306,10 @@ async function clientDeletionImpact(db, id) {
       (SELECT COUNT(*) FROM coupon_usages WHERE client_id = ?) AS coupon_usages,
       (SELECT COUNT(*) FROM promotion_usages WHERE client_id = ?) AS promotion_usages,
       (SELECT COUNT(*) FROM payment_intents WHERE client_id = ?) AS payment_intents,
-      (SELECT COUNT(*) FROM clients WHERE merged_into_client_id = ?) AS merged_sources
+      (SELECT COUNT(*) FROM clients WHERE merged_into_client_id = ?) AS merged_sources,
+      (SELECT COUNT(*) FROM tattoo_anamnesis_versions WHERE client_id = ?) AS tattoo_anamneses
   `,
-    [id, id, id, id, id, id, id, id, id, id, id, id],
+    [id, id, id, id, id, id, id, id, id, id, id, id, id],
   );
   return Object.fromEntries(Object.entries(row || {}).map(([key, value]) => [key, Number(value || 0)]));
 }

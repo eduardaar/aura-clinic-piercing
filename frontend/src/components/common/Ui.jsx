@@ -6,6 +6,7 @@ import * as SwitchPrimitive from "@radix-ui/react-switch";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
 import { ArrowUpDown, BadgeCheck, Banknote, Check, ChevronDown, CircleDollarSign, Clock3, CreditCard, FileChartColumn, ListFilter, Receipt, Tag } from "lucide-react";
 import { API_ORIGIN, apiFetch } from "../../lib/api";
+import { smartSearchMatches } from "../../lib/smartSearch";
 import { discountFromPercent } from "../../lib/operationTotals";
 import "./financial-summary.css";
 
@@ -354,22 +355,43 @@ export const Input = React.forwardRef(
 /** @typedef {{ label?: React.ReactNode, value?: string | number, onChange: (value: string) => void, children?: React.ReactNode, required?: boolean, className?: string, triggerClassName?: string, id?: string, ariaLabel?: string, portalContainer?: HTMLElement | null }} SelectProps */
 const EMPTY_SELECT_VALUE = "__aura_empty_select_value__";
 
-function selectItems(children) {
+function optionText(children) {
+  return React.Children.toArray(children).map((child) =>
+    React.isValidElement(child) ? optionText(child.props.children) : String(child),
+  ).join(" ");
+}
+
+function countOptions(children) {
+  let count = 0;
+  for (const child of React.Children.toArray(children)) {
+    if (!React.isValidElement(child)) continue;
+    if (child.type === "optgroup") count += countOptions(child.props.children);
+    else if (child.type === "option" && (child.props.value ?? child.props.children)) count++;
+  }
+  return count;
+}
+
+function selectItems(children, query, selected, results) {
   return React.Children.toArray(children).flatMap((child) => {
     if (!React.isValidElement(child)) return [];
     if (child.type === "optgroup") {
-      return (
+      const group = selectItems(child.props.children, query, selected, results);
+      return group.length ? (
         <SelectPrimitive.Group key={child.key ?? child.props.label}>
           <SelectPrimitive.Label className="ui-select-group-label">{child.props.label}</SelectPrimitive.Label>
-          {selectItems(child.props.children)}
+          {group}
         </SelectPrimitive.Group>
-      );
+      ) : [];
     }
     if (child.type !== "option") return [];
     const optionValue = child.props.value ?? child.props.children;
     const normalizedValue = String(optionValue ?? "") || EMPTY_SELECT_VALUE;
+    const visible = !query || smartSearchMatches(optionText(child.props.children), query);
+    if (!visible && normalizedValue !== selected) return [];
+    if (visible) results.count++;
     return (
-      <SelectPrimitive.Item key={child.key ?? normalizedValue} className="ui-select-item" value={normalizedValue} disabled={child.props.disabled}>
+      <SelectPrimitive.Item key={child.key ?? normalizedValue} className="ui-select-item" value={normalizedValue}
+        hidden={!visible} aria-hidden={!visible ? true : undefined} disabled={child.props.disabled || !visible}>
         <SelectPrimitive.ItemText>{child.props.children}</SelectPrimitive.ItemText>
         <SelectPrimitive.ItemIndicator className="ui-select-item-indicator"><Check size={15} /></SelectPrimitive.ItemIndicator>
       </SelectPrimitive.Item>
@@ -381,16 +403,31 @@ function selectItems(children) {
 export function Select({ label, value, onChange, children, required, className = "", triggerClassName = "", id, ariaLabel,
   portalContainer,
 }) {
+  const [query, setQuery] = React.useState("");
+  const searchable = countOptions(children) > 10;
   const normalizedValue = String(value ?? "") || EMPTY_SELECT_VALUE;
+  const results = { count: 0 };
+  const items = selectItems(children, query, normalizedValue, results);
   const content = (
-    <SelectPrimitive.Root value={normalizedValue} onValueChange={(nextValue) => onChange(nextValue === EMPTY_SELECT_VALUE ? "" : nextValue)} required={required}>
+    <SelectPrimitive.Root value={normalizedValue} onValueChange={(nextValue) => onChange(nextValue === EMPTY_SELECT_VALUE ? "" : nextValue)}
+      onOpenChange={(open) => { if (!open) setQuery(""); }} required={required}>
       <SelectPrimitive.Trigger id={id} className={`ui-select-trigger${triggerClassName ? ` ${triggerClassName}` : ""}`} aria-label={ariaLabel || (typeof label === "string" ? label : undefined)}>
         <SelectPrimitive.Value />
         <SelectPrimitive.Icon className="ui-select-icon"><ChevronDown size={17} /></SelectPrimitive.Icon>
       </SelectPrimitive.Trigger>
       <SelectPrimitive.Portal container={portalContainer}>
-        <SelectPrimitive.Content className="ui-select-content" position="popper" sideOffset={6}>
-          <SelectPrimitive.Viewport className="ui-select-viewport">{selectItems(children)}</SelectPrimitive.Viewport>
+        <SelectPrimitive.Content className={`ui-select-content${searchable ? " is-searchable" : ""}`} position="popper" sideOffset={6}>
+          {searchable && <div className="ui-select-search">
+            <input type="search" aria-label={`Buscar ${String(ariaLabel || (typeof label === "string" ? label : "opções")).toLowerCase()}`}
+              placeholder="Buscar opções" value={query} onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" || event.key === "ArrowDown" || event.key === "ArrowUp") return;
+                if (event.key === "Enter") event.preventDefault();
+                event.stopPropagation();
+              }} />
+          </div>}
+          <SelectPrimitive.Viewport className="ui-select-viewport">{items}</SelectPrimitive.Viewport>
+          {query && results.count === 0 && <p className="ui-select-no-results" role="status">Nenhuma opção encontrada.</p>}
         </SelectPrimitive.Content>
       </SelectPrimitive.Portal>
     </SelectPrimitive.Root>
@@ -507,7 +544,7 @@ export const Button = React.forwardRef(
 const STATUS_TONE = {
   disponivel: "ok", ativo: "ok", ativa: "ok", pago: "ok", paga: "ok", concluida: "ok",
   concluido: "ok", confirmado: "ok", atendido: "ok", aprovado: "ok",
-  "baixo estoque": "warn", pendente: "warn", awaiting_deposit_proof: "warn", "aguardando retorno": "warn", aguardando: "warn",
+  "baixo estoque": "warn", pendente: "warn", awaiting_deposit_proof: "warn", awaiting_whatsapp_confirmation: "warn", "aguardando retorno": "warn", aguardando: "warn",
   remarcado: "warn", planejado: "warn", novo: "info",
   esgotado: "danger", "sem estoque": "danger", cancelado: "danger", cancelada: "danger",
   suspenso: "danger", suspensa: "danger", recusado: "danger", critico: "danger", inativo: "danger",
@@ -521,7 +558,7 @@ const STATUS_TONE = {
  * @param {string} [props.className]
  */
 export function StatusBadge({ status, tone, children, className = "" }) {
-  const label = children ?? (status === "awaiting_deposit_proof" ? "Aguardando sinal" : status) ?? "";
+  const label = children ?? ({ awaiting_deposit_proof: "Aguardando sinal", awaiting_whatsapp_confirmation: "Aguardando confirmação pelo WhatsApp" }[status] || status) ?? "";
   const key = String(status ?? label).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
   const resolved = tone || STATUS_TONE[key] || "neutral";
   return <span className={`status-badge tone-${resolved}${className ? ` ${className}` : ""}`}>{label}</span>;

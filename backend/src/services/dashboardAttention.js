@@ -23,7 +23,7 @@ export async function dashboardAttention(db, { period = "today", now = new Date(
   const { from, to } = attentionPeriod(period, now);
   const [pending, stock, birthdays, returns] = await Promise.all([
     appointments ? db.get(`SELECT COUNT(*) AS total FROM appointments
-      WHERE appointment_date BETWEEN ? AND ? AND (status IN ('pendente','awaiting_deposit_proof','chegou','em_atendimento')
+      WHERE appointment_date BETWEEN ? AND ? AND (status IN ('pendente','awaiting_deposit_proof','awaiting_whatsapp_confirmation','chegou','em_atendimento')
         OR (status='confirmado' AND (appointment_date || ' ' || appointment_time) <= ?))`, [from, to, localTimestamp(now)]) : null,
     inventory ? listCriticalStockItems(db, { limit: Number.MAX_SAFE_INTEGER }) : null,
     clients ? db.all("SELECT birth_date FROM clients WHERE birth_date IS NOT NULL") : null,

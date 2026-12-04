@@ -13,6 +13,7 @@ export const currency = new Intl.NumberFormat("pt-BR", { style: "currency", curr
 export const statusClass = {
   pendente: "status-pendente",
   awaiting_deposit_proof: "status-pendente",
+  awaiting_whatsapp_confirmation: "status-pendente",
   confirmado: "status-confirmado",
   atendido: "status-atendido",
   cancelado: "status-cancelado",
@@ -24,7 +25,7 @@ export function calcRemaining(form) {
 }
 
 export function statuses() {
-  return ["pendente", "awaiting_deposit_proof", "confirmado", "recusado", "atendido", "cancelado", "remarcado"];
+  return ["pendente", "awaiting_deposit_proof", "awaiting_whatsapp_confirmation", "confirmado", "recusado", "atendido", "cancelado", "remarcado"];
 }
 
 export function personName(item = {}) {

@@ -81,6 +81,21 @@ describe("venda: itens e status", () => {
     expect(screen.queryByRole("button", { name: "Salvar alteração" })).not.toBeInTheDocument();
   });
 
+  it("impede uma nova seleção quando todo o estoque da joia já está na venda", async () => {
+    const user = userEvent.setup();
+    await openSale(user);
+    await user.click(screen.getByRole("button", { name: /2\. Itens/i }));
+    await pickJewelry("Argola Titânio");
+    const quantity = screen.getByLabelText("Quantidade");
+    await user.clear(quantity);
+    await user.type(quantity, "5");
+    await user.click(screen.getByRole("button", { name: "Salvar alteração" }));
+
+    await pickJewelry("Argola Titânio");
+    expect(screen.getByText("Todo o estoque disponível de Argola Titânio já está nesta venda.")).toBeInTheDocument();
+    expect(screen.getByText("1 item(ns) adicionado(s)")).toBeInTheDocument();
+  });
+
   it("venda aberta com “Recebido agora” não aparece como paga e não oferece criar cancelada", async () => {
     const user = userEvent.setup();
     await openSale(user);

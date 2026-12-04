@@ -1,0 +1,90 @@
+.tattoo-anamnesis {
+  color: #1c1c1c;
+  width: min(100%, 930px);
+  align-content: start;
+  margin-inline: auto;
+}
+.modal-body:has(> .tattoo-anamnesis) { align-content: start; }
+.tattoo-anamnesis h2, .tattoo-anamnesis h3 { margin: 0; }
+.tattoo-anamnesis-fields, .tattoo-health-questions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.tattoo-anamnesis-progress {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: .4rem;
+}
+.tattoo-anamnesis-progress span {
+  display: grid;
+  justify-items: center;
+  border-radius: .55rem;
+  padding: .5rem .15rem;
+  color: #59412d;
+  background: #f8f5f0;
+  font-weight: 650;
+}
+.tattoo-anamnesis-progress span[aria-current] {
+  background: #d8c3a5;
+  color: #1c1c1c;
+  box-shadow: inset 0 -3px #a98467;
+}
+.tattoo-anamnesis-progress small { font-weight: 500; text-align: center; }
+.tattoo-health-question {
+  margin: 0;
+  min-inline-size: 0;
+  padding: .75rem;
+  display: grid;
+  gap: .7rem;
+  border: 1px solid #d8c3a5;
+  border-radius: .7rem;
+}
+.tattoo-health-question legend { padding-inline: .3rem; font-weight: 600; }
+.tattoo-health-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: .5rem;
+}
+.tattoo-health-options button, .tattoo-consent-option {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  gap: .5rem;
+  padding: .5rem .7rem;
+  border: 1px solid #d8c3a5;
+  border-radius: .55rem;
+  cursor: pointer;
+}
+.tattoo-health-options button[aria-pressed="true"] { background: #d8c3a5; border-color: #a98467; color: #1c1c1c; }
+.tattoo-consent {
+  border-left: 3px solid #c8a96a;
+  background: #f8f5f0;
+  padding: 1rem;
+  border-radius: .35rem;
+  white-space: pre-line;
+}
+.tattoo-consent p { margin-top: 0; }
+.tattoo-consent p:last-child { margin-bottom: 0; }
+.tattoo-signature-pad {
+  display: block;
+  width: min(100%, 610px);
+  height: 180px;
+  background: #fff;
+  border: 1px solid #a98467;
+  border-radius: .65rem;
+  touch-action: none;
+  cursor: crosshair;
+}
+.tattoo-signature-pad.is-readonly { cursor: default; touch-action: auto; }
+.tattoo-anamnesis-actions { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.tattoo-anamnesis-actions h2 { margin-right: auto; }
+.tattoo-anamnesis-answers { margin: 0; padding-inline-start: 1.4rem; }
+.tattoo-anamnesis-answers li { padding-block: .2rem; overflow-wrap: anywhere; }
+.tattoo-anamnesis-print { overflow-wrap: anywhere; }
+.tattoo-pdf-preview { width: 100%; height: 65vh; border: 1px solid #d8c3a5; }
+@media (max-width: 640px) {
+  .tattoo-anamnesis-fields, .tattoo-health-questions { grid-template-columns: 1fr; }
+  .tattoo-anamnesis-progress span:not([aria-current]) small { display: none; }
+  .tattoo-anamnesis-progress { padding-block: .25rem; }
+}

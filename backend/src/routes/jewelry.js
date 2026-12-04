@@ -1,3 +1,4 @@
+import { buildJewelrySearch } from "../services/jewelrySearch.js";
 // Rotas de estoque de joalherias: produtos, variacoes e movimentacoes.
 import { Router } from "express";
 import multer from "multer";
@@ -32,6 +33,10 @@ import { invalidateUsageCache, requireWithinLimit } from "../services/planLimits
 import { JEWELRY_CATEGORIES } from "../config/index.js";
 import { hasPermission } from "../services/permissionService.js";
 import { recordAudit } from "../services/audit.js";
+import {
+  adjustJewelryComponent, attachCompositionAvailability, CompositionError, compositionHistory, listJewelryCompositions,
+  lockCompositionStock, moveJewelryComposition, registerJewelryCompositionLot, saveJewelryControl,
+} from "../services/jewelryComposition.js";
 import { procedureKits } from "../services/consumableUsage.js";
 
 const router = Router();
@@ -43,6 +48,61 @@ router.get(
     res.json(await procedureKits(db, hasPermission(req.user, P.INVENTORY_VIEW_COST)));
   }),
 );
+
+function compositionFailure(res, error) {
+  if (error instanceof CompositionError) return res.status(error.status).json({ error: error.message });
+  throw error;
+}
+
+function visibleMovementCosts(req, rows) {
+  if (hasPermission(req.user, P.INVENTORY_VIEW_COST)) return rows;
+  return rows.map(({ composition_cost_cents, composition_lots, ...movement }) => movement);
+}
+
+router.get("/api/inventory/compositions", withFeature("basic_inventory", async (req, res, db) => {
+  if (!authorizePermission(req, res, P.INVENTORY_VIEW)) return;
+  const productId = Number(req.query.product_id);
+  if (req.query.product_id != null && (!Number.isInteger(productId) || productId < 1 || productId > 2147483647))
+    return res.status(400).json({ error: "Produto inválido." });
+  res.json(await listJewelryCompositions(db, {
+    productIds: productId ? [productId] : [],
+    includeCost: hasPermission(req.user, P.INVENTORY_VIEW_COST),
+  }));
+}));
+
+router.put("/api/jewelry/:id/composition", withFeature("basic_inventory", async (req, res, db) => {
+  if (!authorizePermission(req, res, P.INVENTORY_EDIT)) return;
+  if (req.body.components?.some?.((line) => line.allocation_weight != null && line.allocation_weight !== "") &&
+      !authorizePermission(req, res, P.INVENTORY_VIEW_COST)) return;
+  try {
+    const result = await db.transaction(async (tx) => {
+      const result = await saveJewelryControl(tx, req.params.id, req.body);
+      await recordAudit(tx, {
+        req, module: "inventory", action: "composition_update", entityType: "inventory_item",
+        entityId: req.params.id, metadata: { kind: result.kind, variant_id: req.body.variant_id || null },
+      });
+      return result;
+    });
+    res.json(result);
+  } catch (error) {
+    return compositionFailure(res, error);
+  }
+}));
+
+router.post("/api/jewelry/:id/composition/movements", withFeature("basic_inventory", async (req, res, db) => {
+  if (!authorizePermission(req, res, P.INVENTORY_ADJUST)) return;
+  try {
+    const operation = await moveJewelryComposition(db, req.params.id, req.body, req.user?.id);
+    res.status(201).json({ id: operation.id });
+  } catch (error) {
+    return compositionFailure(res, error);
+  }
+}));
+
+router.get("/api/jewelry/:id/composition/history", withFeature("basic_inventory", async (req, res, db) => {
+  if (!authorizePermission(req, res, P.INVENTORY_VIEW)) return;
+  res.json(await compositionHistory(db, req.params.id, hasPermission(req.user, P.INVENTORY_VIEW_COST)));
+}));
 
 class InsufficientStockError extends Error {
   constructor(available) {
@@ -184,18 +244,19 @@ router.get("/api/inventory/health", withFeature("basic_inventory", async (req, r
 }));
 router.get("/api/inventory/lots", withFeature("basic_inventory", async (req, res, db) => {
   if (!authorizePermission(req, res, P.INVENTORY_VIEW)) return;
-  res.json(await db.all(`SELECT l.*,i.name AS item_name,i.sku,i.stock_unit,v.variation_name
+  const rows = await db.all(`SELECT l.*,i.name AS item_name,i.sku,i.stock_unit,v.variation_name
     FROM inventory_item_lots l JOIN jewelry_inventory i ON i.id=l.inventory_item_id
     LEFT JOIN jewelry_variants v ON v.id=l.product_variant_id
-    WHERE l.active=true ORDER BY l.expiry_date NULLS LAST,l.id DESC`));
+    WHERE l.active=true ORDER BY l.expiry_date NULLS LAST,l.id DESC`);
+  res.json(hasPermission(req.user, P.INVENTORY_VIEW_COST) ? rows : rows.map(({ unit_cost, ...lot }) => lot));
 }));
 
 router.get("/api/inventory/movements", withFeature("basic_inventory", async (req, res, db) => {
   if (!authorizePermission(req, res, P.INVENTORY_VIEW)) return;
-  res.json(await db.all(`SELECT m.*,i.name AS item_name,i.sku,v.variation_name
+  res.json(visibleMovementCosts(req, await db.all(`SELECT m.*,i.name AS item_name,i.sku,v.variation_name
     FROM stock_movements m JOIN jewelry_inventory i ON i.id=m.jewelry_id
     LEFT JOIN jewelry_variants v ON v.id=m.variant_id
-    ORDER BY m.movement_date DESC,m.id DESC LIMIT 500`));
+    ORDER BY m.movement_date DESC,m.id DESC LIMIT 500`)));
 }));
 
 // A soma dos lotes de um item NUNCA pode passar do saldo dele. A unificação do
@@ -209,8 +270,16 @@ router.post("/api/jewelry/:id/lots", withFeature("basic_inventory", async (req, 
     const increaseStock = req.body?.increase_stock === true || req.body?.increase_stock === "true";
     let lotId = null;
     const conflito = await db.transaction(async (tx) => {
+      await lockCompositionStock(tx);
       const item = await tx.get("SELECT * FROM jewelry_inventory WHERE id=? AND status!='arquivado' FOR UPDATE", [req.params.id]);
       if (!item || !item.track_lots) return "O item não está configurado para controlar lotes.";
+      if (item.composition_kind !== "unit") {
+        lotId = await registerJewelryCompositionLot(tx, item.id, req.body, quantity, increaseStock, req.user?.id,
+          hasPermission(req.user, P.INVENTORY_VIEW_COST));
+        await recordAudit(tx, { req, module: "inventory", action: "lot_register", entityType: "inventory_lot", entityId: lotId,
+          metadata: { product_id: item.id, quantity, increase_stock: increaseStock } });
+        return null;
+      }
       if (!increaseStock) {
         const comLote = await tx.get(
           "SELECT COALESCE(SUM(remaining_quantity), 0) AS quantity FROM inventory_item_lots WHERE inventory_item_id=?",
@@ -236,8 +305,11 @@ router.post("/api/jewelry/:id/lots", withFeature("basic_inventory", async (req, 
       return null;
     });
     if (conflito) return res.status(409).json({ error: conflito });
-    res.status(201).json(await db.get("SELECT * FROM inventory_item_lots WHERE id=?", [lotId]));
+    const lot = await db.get("SELECT * FROM inventory_item_lots WHERE id=?", [lotId]);
+    if (!hasPermission(req.user, P.INVENTORY_VIEW_COST)) delete lot.unit_cost;
+    res.status(201).json(lot);
   } catch (error) {
+    if (error instanceof CompositionError) return compositionFailure(res, error);
     res.status(400).json({ error: error.message || "Não foi possível registrar o lote." });
   }
 }));
@@ -360,8 +432,20 @@ router.post("/api/inventory/counts/:id/complete", withFeature("basic_inventory",
   const items = await db.all("SELECT * FROM inventory_count_items WHERE count_id=? AND difference != 0", [count.id]);
   await db.run("BEGIN");
   try {
+    await lockCompositionStock(db);
+    const currentCount = await db.get("SELECT status FROM inventory_counts WHERE id=? FOR UPDATE", [count.id]);
+    if (currentCount.status !== "draft") throw new CompositionError("Este inventário já foi concluído.", 409);
     for (const item of items) {
       const product = await db.get("SELECT * FROM jewelry_inventory WHERE id=? FOR UPDATE", [item.jewelry_id]);
+      if (product.composition_kind !== "unit") {
+        const stock = item.variant_id ? await db.get("SELECT quantity FROM jewelry_variants WHERE id=? FOR UPDATE", [item.variant_id]) : product;
+        if (Number(stock.quantity) !== Number(item.expected_quantity))
+          throw new CompositionError(`O saldo de ${product.name} mudou durante a contagem. Abra uma contagem atualizada.`, 409);
+        await adjustJewelryComponent(db, item.jewelry_id, item.variant_id, Math.abs(Number(item.difference)), Number(item.difference) < 0, {
+          movement_type: "Inventário", notes: `Contagem #${count.id}: ${item.expected_quantity} → ${item.counted_quantity}`,
+        }, req.user?.id);
+        continue;
+      }
       if (item.variant_id) {
         const variant = await db.get("SELECT * FROM jewelry_variants WHERE id=? FOR UPDATE", [item.variant_id]);
         await db.run("UPDATE jewelry_variants SET quantity=?, status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", [
@@ -391,6 +475,7 @@ router.post("/api/inventory/counts/:id/complete", withFeature("basic_inventory",
     res.json({ ok: true, adjusted_items: items.length });
   } catch (error) {
     await db.run("ROLLBACK").catch(() => {});
+    if (error instanceof CompositionError) return compositionFailure(res, error);
     throw error;
   }
 }));
@@ -540,25 +625,12 @@ router.get("/api/jewelry", withFeature("basic_inventory", async (req, res, db) =
   if (!authorizePermission(req, res, P.INVENTORY_VIEW)) return;
   const clauses = [];
   const params = [];
-  if (req.query.search) {
-    const normalized = "translate(lower(COALESCE(%s, '')), 'áàâãäéèêëíìîïóòôõöúùûüç', 'aaaaaeeeeiiiiooooouuuuc')";
-    const searchable = (column) => normalized.replace("%s", column);
-    clauses.push(`(
-      ${searchable("j.name")} LIKE ${searchable("?")} OR ${searchable("j.description")} LIKE ${searchable("?")}
-      OR ${searchable("j.category")} LIKE ${searchable("?")} OR ${searchable("j.subcategory")} LIKE ${searchable("?")}
-      OR EXISTS (
-        SELECT 1 FROM jewelry_variants v
-        WHERE v.jewelry_id = j.id
-          AND (${searchable("v.sku")} LIKE ${searchable("?")} OR ${searchable("v.material")} LIKE ${searchable("?")}
-            OR ${searchable("v.color")} LIKE ${searchable("?")} OR ${searchable("v.size")} LIKE ${searchable("?")}
-            OR ${searchable("v.thickness")} LIKE ${searchable("?")} OR ${searchable("v.length")} LIKE ${searchable("?")}
-            OR ${searchable("v.diameter")} LIKE ${searchable("?")} OR ${searchable("CAST(v.top_size_mm AS TEXT)")} LIKE ${searchable("?")}
-            OR ${searchable("v.thread_type")} LIKE ${searchable("?")} OR ${searchable("v.supplier")} LIKE ${searchable("?")})
-      )
-    )`);
-    params.push(...Array(14).fill(`%${req.query.search}%`));
+  const search = buildJewelrySearch(req.query);
+  if (search) {
+    clauses.push(search.sql);
+    params.push(...search.params);
   }
-  for (const field of ["category", "subcategory", "status", "physical_location"]) {
+  for (const field of ["category", "subcategory", "status", "physical_location", "composition_kind"]) {
     if (req.query[field]) {
       clauses.push(`j.${field} = ?`);
       params.push(req.query[field]);
@@ -568,12 +640,6 @@ router.get("/api/jewelry", withFeature("basic_inventory", async (req, res, db) =
     if (req.query[field] !== undefined && req.query[field] !== "") {
       clauses.push(`j.${field} = ?`);
       params.push(["1", "true"].includes(String(req.query[field]).toLowerCase()));
-    }
-  }
-  for (const field of ["material", "color", "size", "thickness", "length", "diameter", "top_size_mm", "thread_type", "supplier"]) {
-    if (req.query[field]) {
-      clauses.push(`EXISTS (SELECT 1 FROM jewelry_variants v WHERE v.jewelry_id = j.id AND v.${field} LIKE ?)`);
-      params.push(`%${req.query[field]}%`);
     }
   }
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
@@ -592,6 +658,7 @@ router.get("/api/jewelry", withFeature("basic_inventory", async (req, res, db) =
   });
   // attachVariants agora roda só sobre a página, não sobre o estoque inteiro.
   const items = await attachVariants(db, rows);
+  await attachCompositionAvailability(db, items);
   const visibleItems = hasPermission(req.user, P.INVENTORY_VIEW_COST) ? items : redactInventoryCosts(items);
   res.json(pageResponse(visibleItems, total, paging));
 }));
@@ -654,6 +721,7 @@ router.post("/api/jewelry", withFeature("basic_inventory", async (req, res, db) 
     return res.status(201).json(product);
   } catch (error) {
     await db.run("ROLLBACK").catch(() => {});
+    if (error instanceof CompositionError) return compositionFailure(res, error);
     if (error instanceof InvalidStockQuantityError) return res.status(error.statusCode).json({ error: error.message });
     if (error instanceof SkuConflictError || isUniqueViolation(error)) {
       logSkuError(error, "POST /api/jewelry");
@@ -718,6 +786,23 @@ router.patch("/api/jewelry/:id", withFeature("basic_inventory", async (req, res,
 
   await db.run("BEGIN");
   try {
+    await lockCompositionStock(db);
+    const current = await db.get("SELECT * FROM jewelry_inventory WHERE id=? FOR UPDATE", [jewelry.id]);
+    if (!current) throw new CompositionError("Joia não encontrada.", 404);
+    if (current.composition_kind !== "unit") {
+      const variants = await db.all("SELECT id,quantity,is_active FROM jewelry_variants WHERE jewelry_id=?", [jewelry.id]);
+      const posted = Array.isArray(req.body.variants) ? req.body.variants : [];
+      const changesStock = (req.body.quantity !== undefined && Number(req.body.quantity) !== Number(current.quantity)) ||
+        posted.some((variant) => Number(variant.quantity || 0) !== Number(variants.find((row) => row.id === Number(variant.id))?.quantity || 0)) ||
+        (Array.isArray(req.body.variants) && variants.some((row) => Number(row.quantity) > 0 &&
+          row.is_active && !posted.some((variant) => Number(variant.id) === row.id && variant.is_active !== false && variant.is_active !== 0)));
+      if (changesStock) throw new CompositionError("Faça ajustes no saldo pela movimentação de estoque.", 409);
+      if (current.composition_kind === "composed" && !variants.length && posted.length &&
+          await db.get("SELECT id FROM jewelry_compositions WHERE product_id=? AND variant_id IS NULL", [jewelry.id]))
+        throw new CompositionError("Retire a composição da unidade antes de cadastrar variações.", 409);
+      if (req.body.track_stock === false || (current.composition_kind === "component" && req.body.can_use_in_service === false))
+        throw new CompositionError("O tipo de controle requer estoque ativo e o componente deve poder ser usado em procedimentos.", 409);
+    }
     if (updates.length) {
       await db.run(
         `UPDATE jewelry_inventory SET ${updates.map((field) => `${field} = ?`).join(", ")} WHERE id = ?`,
@@ -748,6 +833,7 @@ router.patch("/api/jewelry/:id", withFeature("basic_inventory", async (req, res,
     return res.json(product);
   } catch (error) {
     await db.run("ROLLBACK").catch(() => {});
+    if (error instanceof CompositionError) return compositionFailure(res, error);
     if (error instanceof InvalidStockQuantityError) return res.status(error.statusCode).json({ error: error.message });
     if (error instanceof SkuConflictError || isUniqueViolation(error)) {
       logSkuError(error, `PATCH /api/jewelry/${req.params.id}`);
@@ -763,7 +849,8 @@ router.post("/api/jewelry/:id/variants/:variantId/movements", withFeature("basic
     const quantity = movementQuantity(req.body.quantity);
     const movementType = req.body.movement_type || "Ajuste";
     await db.transaction(async (tx) => {
-      const inventoryItem = await tx.get("SELECT track_stock FROM jewelry_inventory WHERE id = ? FOR UPDATE", [req.params.id]);
+      await lockCompositionStock(tx);
+      const inventoryItem = await tx.get("SELECT track_stock,composition_kind FROM jewelry_inventory WHERE id = ? FOR UPDATE", [req.params.id]);
       if (!inventoryItem?.track_stock) {
         const error = new Error("Este item não está configurado para controlar estoque.");
         error.statusCode = inventoryItem ? 409 : 404;
@@ -779,6 +866,9 @@ router.post("/api/jewelry/:id/variants/:variantId/movements", withFeature("basic
         throw error;
       }
       const outgoing = isOutgoingMovement(movementType);
+      if (inventoryItem.composition_kind !== "unit") {
+        return adjustJewelryComponent(tx, req.params.id, variant.id, quantity, outgoing, req.body, req.user?.id);
+      }
       const currentQuantity = Number(variant.quantity || 0);
       if (outgoing && quantity > currentQuantity) throw new InsufficientStockError(currentQuantity);
       const nextQuantity = currentQuantity + (outgoing ? -quantity : quantity);
@@ -805,6 +895,7 @@ router.post("/api/jewelry/:id/variants/:variantId/movements", withFeature("basic
     });
     res.json({ ok: true, product: (await attachVariants(db, [await db.get("SELECT * FROM jewelry_inventory WHERE id = ?", [req.params.id])]))[0] });
   } catch (error) {
+    if (error instanceof CompositionError) return compositionFailure(res, error);
     if (error instanceof InvalidStockQuantityError || error instanceof InsufficientStockError || [404, 409].includes(error.statusCode)) {
       return res.status(error.statusCode || 400).json({ error: error.message });
     }
@@ -818,7 +909,7 @@ router.get("/api/jewelry/:id/movements", withFeature("basic_inventory", async (r
     "SELECT * FROM stock_movements WHERE jewelry_id = ? ORDER BY movement_date DESC, id DESC LIMIT 20",
     [req.params.id]
   );
-  res.json(movements);
+  res.json(visibleMovementCosts(req, movements));
 }));
 
 router.post("/api/jewelry/:id/movements", withFeature("basic_inventory", async (req, res, db) => {
@@ -827,6 +918,7 @@ router.post("/api/jewelry/:id/movements", withFeature("basic_inventory", async (
     const quantity = movementQuantity(req.body.quantity);
     const movementType = req.body.movement_type || "Ajuste";
     await db.transaction(async (tx) => {
+      await lockCompositionStock(tx);
       const jewelry = await tx.get("SELECT * FROM jewelry_inventory WHERE id = ? FOR UPDATE", [req.params.id]);
       if (!jewelry) {
         const error = new Error("Item de estoque não encontrado.");
@@ -846,6 +938,9 @@ router.post("/api/jewelry/:id/movements", withFeature("basic_inventory", async (
       }
       const stockTarget = variants[0] || jewelry;
       const outgoing = isOutgoingMovement(movementType);
+      if (jewelry.composition_kind !== "unit") {
+        return adjustJewelryComponent(tx, req.params.id, variants[0]?.id || null, quantity, outgoing, req.body, req.user?.id);
+      }
       const currentQuantity = Number(stockTarget.quantity || 0);
       if (outgoing && quantity > currentQuantity) throw new InsufficientStockError(currentQuantity);
       const nextQuantity = currentQuantity + (outgoing ? -quantity : quantity);
@@ -898,9 +993,12 @@ router.post("/api/jewelry/:id/movements", withFeature("basic_inventory", async (
     res.json({
       ok: true,
       jewelry: await db.get("SELECT * FROM jewelry_inventory WHERE id = ?", [req.params.id]),
-      movements: await db.all("SELECT * FROM stock_movements WHERE jewelry_id = ? ORDER BY movement_date DESC, id DESC LIMIT 20", [req.params.id])
+      movements: visibleMovementCosts(req, await db.all(
+        "SELECT * FROM stock_movements WHERE jewelry_id = ? ORDER BY movement_date DESC, id DESC LIMIT 20", [req.params.id],
+      ))
     });
   } catch (error) {
+    if (error instanceof CompositionError) return compositionFailure(res, error);
     if (error instanceof InvalidStockQuantityError || error instanceof InsufficientStockError || [404, 409].includes(error.statusCode)) {
       return res.status(error.statusCode || 400).json({ error: error.message });
     }

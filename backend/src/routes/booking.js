@@ -7,6 +7,12 @@ import { addMinutesToTime } from "../services/utils.js";
 import { availableBookingSlots,
   bookingCalendarContext,
   upsertClient, listAppointments } from "../services/appointments.js";
+import { P } from "../config/permissions.js";
+import { authorizePermission } from "../middleware/requirePermission.js";
+import {
+  BookingLinkError, bookingLinkErrorResponse, bookingMinimumStart, bookingWhatsapp, bookingWhatsappMessage,
+  getPublicBookingLink, issuePublicBookingLink, PUBLIC_BOOKING_LEAD_MINUTES, WHATSAPP_PENDING,
+} from "../services/publicBookingAccess.js";
 import { getStoreName, queueProfessionalBookingNotification, whatsappLink } from "../services/notifications.js";
 import { quotePromotions } from "../services/promotions.js";
 import { validateCoupon } from "../services/discounts.js";
@@ -36,7 +42,10 @@ class BookingSlotConflict extends Error {}
 
 function publicBookingKey(req, body) {
   const provided = String(req.get("Idempotency-Key") || body.idempotency_key || body.public_booking_token || "").trim();
-  if (provided) return provided.slice(0, 180);
+  if (provided) return createHash("sha256").update(JSON.stringify([
+    req.tenant?.slug || "", provided.slice(0, 180), String(body.whatsapp || "").replace(/\D/g, ""),
+    String(body.full_name || "").trim().toLowerCase(),
+  ])).digest("hex");
   return createHash("sha256")
     .update([
       req.tenant?.slug || "",
@@ -48,6 +57,63 @@ function publicBookingKey(req, body) {
       String(body.full_name || "").trim().toLowerCase()
     ].join("|"))
     .digest("hex");
+}
+
+function publicBookingRoute(handler) {
+  return withFeature("online_booking", async (req, res, db) => {
+    const token = req.get("X-Booking-Link");
+    if (token !== undefined || req.method === "POST") res.set("Cache-Control", "private, no-store");
+    try {
+      const link = await getPublicBookingLink(db, token, { allowUsed: req.method === "POST" });
+      return await handler(req, res, db, link, token);
+    } catch (error) {
+      return bookingLinkErrorResponse(db, res, error);
+    }
+  });
+}
+
+async function repeatedBookingReceipt(db, req, res, body, bookingKey, requiredId) {
+  const values = requiredId ? [bookingKey, requiredId] : [bookingKey];
+  const filter = requiredId ? "WHERE a.public_booking_key=? AND a.id=?" : "WHERE a.public_booking_key=?";
+  const appointment = (await listAppointments(db, filter, values))[0];
+  if (!appointment) return false;
+  const professional = await db.get("SELECT name,whatsapp,phone FROM professionals WHERE id=?", [appointment.professional_id]);
+  if (!professional) return false;
+  const intent = await db.get("SELECT * FROM payment_intents WHERE appointment_id=? ORDER BY id DESC LIMIT 1", [appointment.id]);
+  res.status(200).json(bookingReceipt({
+    appointment, body, professional, intent, idempotent: true, storeName: await getStoreName(db, req.tenant.name),
+  }));
+  return true;
+}
+
+function bookingReceipt({ appointment, body, professional, intent, storeName, items, services, jewelry, idempotent = false }) {
+  const invoiceUrl = intent?.invoice_url || null;
+  const noDeposit = Number(appointment.deposit_value || 0) <= 0;
+  const name = typeof body.full_name === "string" ? body.full_name.trim() : "";
+  const message = bookingWhatsappMessage({
+    appointment, professional, name, storeName, services, jewelry, attachProof: !noDeposit && !invoiceUrl,
+  });
+  const fields = ["id", "status", "source", "procedure", "professional_id", "appointment_date", "appointment_time",
+    "end_time", "duration_minutes", "jewelry_id", "jewelry_variant_id", "total_value", "deposit_value",
+    "remaining_value", "service_value", "jewelry_value", "discount_value", "public_acknowledgements"];
+  return {
+    ...Object.fromEntries(fields.map((field) => [field, appointment[field]])),
+    full_name: name,
+    whatsapp: String(body.whatsapp || "").trim(),
+    instagram: String(body.instagram || "").trim() || null,
+    items: items ?? (appointment.items || []).map((item) => ({
+      service_id: item.service_id, jewelry_id: item.jewelry_id, jewelry_variant_id: item.jewelry_variant_id,
+      quantity: item.quantity, name: item.service_name || item.jewelry_name,
+    })),
+    idempotent,
+    payment_intent: publicPaymentIntent(intent),
+    professional_whatsapp_url: whatsappLink(bookingWhatsapp(professional), message),
+    payment_url: invoiceUrl,
+    online_payment_available: Boolean(invoiceUrl),
+    payment_instructions: invoiceUrl
+      ? "Pague o sinal pelo link e envie a confirmação pelo WhatsApp. A equipe confirma o horário."
+      : !noDeposit ? "Envie também o comprovante do sinal pelo WhatsApp para a conferência da equipe." : null,
+  };
 }
 
 function parseItems(value) {
@@ -139,13 +205,18 @@ router.get("/api/booking/readiness", withDb(async (_req, res, db) => {
   res.json(await bookingReadiness(db));
 }));
 
-router.get("/api/booking/config", withFeature("online_booking", async (req, res, db) => {
-  console.info("[booking-config] tenant recebido", req.tenant);
+router.post("/api/booking/links", withFeature("online_booking", async (req, res, db) => {
+  if (!authorizePermission(req, res, P.APPOINTMENTS_CREATE)) return;
+  res.set("Cache-Control", "private, no-store");
+  res.status(201).json(await issuePublicBookingLink(db, req.user.id));
+}));
+
+router.get("/api/booking/config", publicBookingRoute(async (_req, res, db, link) => {
   const services = await db.all("SELECT * FROM services WHERE is_active=true AND active_online_booking = 1 ORDER BY name");
   // Rota PÚBLICA: só colunas que a página de agendamento exibe. `p.*`
   // entregava a qualquer visitante comissão, e-mail, telefone e WhatsApp da equipe.
   const professionalsRows = await db.all(`
-    SELECT DISTINCT p.id, p.name, p.specialty, p.photo_url, p.calendar_color
+    SELECT DISTINCT p.id, p.name, p.specialty, p.photo_url, p.calendar_color, p.whatsapp, p.phone
     FROM professionals p
     JOIN professional_services ps ON ps.professional_id = p.id
     JOIN services s ON s.id = ps.service_id
@@ -159,7 +230,7 @@ router.get("/api/booking/config", withFeature("online_booking", async (req, res,
     JOIN services s ON s.id = ps.service_id
     WHERE p.active = 1 AND s.is_active=true AND s.active_online_booking = 1
   `);
-  const professionals = professionalsRows.map((professional) => ({
+  const professionals = professionalsRows.filter(bookingWhatsapp).map((professional) => ({
     id: professional.id,
     name: professional.name,
     specialty: professional.specialty,
@@ -178,15 +249,17 @@ router.get("/api/booking/config", withFeature("online_booking", async (req, res,
   res.json({
     services,
     professionals,
+    link_expires_at: link?.expires_at ?? null,
     payment: {
       gateway_enabled: gatewayEnabled,
       tax_id_required: gatewayEnabled
     },
     rules: {
       cancellation: "Remarcações e cancelamentos devem ser solicitados com antecedência.",
+      minimum_advance_minutes: PUBLIC_BOOKING_LEAD_MINUTES,
       payment: gatewayEnabled
-        ? "O sinal é pago por link online e confirma o horário automaticamente."
-        : "O sinal obrigatório reserva o horário após conferência manual do comprovante pela equipe.",
+        ? "Pague o sinal pelo link e envie a confirmação pelo WhatsApp. A equipe confirma o horário."
+        : "Envie a confirmação e o comprovante do sinal pelo WhatsApp para a equipe conferir.",
       },
     });
 }),
@@ -194,7 +267,7 @@ router.get("/api/booking/config", withFeature("online_booking", async (req, res,
 
 router.get(
   "/api/booking/dates",
-  withFeature("online_booking", async (req, res, db) => {
+  publicBookingRoute(async (req, res, db) => {
     const professionalId = Number(req.query.professional_id || 0);
     const month = String(req.query.month || "");
     if (!Number.isSafeInteger(professionalId) || professionalId <= 0 || !validBookingDate(`${month}-01`)) {
@@ -214,16 +287,17 @@ router.get(
       to: `${month}-${String(days).padStart(2, "0")}`,
     });
     const dates = [];
+    const now = new Date();
     for (let day = 1; day <= days; day += 1) {
       const date = `${month}-${String(day).padStart(2, "0")}`;
-      const slots = await availableBookingSlots(db, { service, professionalId, date, calendarContext });
+      const slots = await availableBookingSlots(db, { service, professionalId, date, calendarContext, now, publicBooking: true });
       if (slots.length) dates.push(date);
     }
     res.json({ month, dates });
   }),
 );
 
-router.get("/api/booking/slots", withFeature("online_booking", async (req, res, db) => {
+router.get("/api/booking/slots", publicBookingRoute(async (req, res, db) => {
   const professionalId = Number(req.query.professional_id || 0);
   const date = String(req.query.date || "");
   if (!Number.isSafeInteger(professionalId) || professionalId <= 0 || !validBookingDate(date)) {
@@ -236,19 +310,22 @@ router.get("/api/booking/slots", withFeature("online_booking", async (req, res, 
     if (error instanceof BookingSelectionError) return res.status(error.status).json({ error: error.message });
     throw error;
   }
-  const slots = await availableBookingSlots(db, { service, professionalId, date });
+  const slots = await availableBookingSlots(db, { service, professionalId, date, publicBooking: true });
   res.json({ date, slots });
 }));
 
-router.post("/api/booking/requests", withFeature("online_booking", async (req, res, db) => {
+router.post("/api/booking/requests", publicBookingRoute(async (req, res, db, accessLink, token) => {
   await parseUpload(privateUpload.fields([{ name: "reference_photo", maxCount: 1 }, { name: "payment_proof", maxCount: 1 }]), req, res);
-  await registerPrivateFiles(db, Object.values(req.files || {}).flat(), "public_booking", null);
   const body = req.body || {};
   console.info("[booking-request] request recebido", { tenant: req.tenant, service_id: body.service_id, professional_id: body.professional_id, appointment_date: body.appointment_date, appointment_time: body.appointment_time });
 
-  const bookingKey = publicBookingKey(req, body);
-  const existing = await listAppointments(db, "WHERE a.public_booking_key = ?", [bookingKey]).then((rows) => rows[0]);
-  if (existing) return res.status(200).json({ ...existing, idempotent: true });
+  const key = publicBookingKey(req, body);
+  const bookingKey = accessLink ? createHash("sha256").update(`${token}:${key}`).digest("hex") : key;
+  if (accessLink?.used_at) {
+    if (accessLink.appointment_id && await repeatedBookingReceipt(db, req, res, body, bookingKey, accessLink.appointment_id)) return;
+    throw new BookingLinkError(409, "booking_link_used", "Este link de agendamento já foi utilizado.");
+  }
+  if (!accessLink && await repeatedBookingReceipt(db, req, res, body, bookingKey, null)) return;
 
   const service = await db.get("SELECT * FROM services WHERE id = ? AND is_active=true AND active_online_booking = 1", [body.service_id]);
   if (!service) return res.status(404).json({ error: "Servico nao encontrado." });
@@ -262,7 +339,16 @@ router.post("/api/booking/requests", withFeature("online_booking", async (req, r
 
   const date = String(body.appointment_date || "");
   const time = String(body.appointment_time || "");
-  if (!body.full_name?.trim() || !body.whatsapp?.trim()) return res.status(400).json({ error: "Nome e WhatsApp sao obrigatorios." });
+  if (typeof body.full_name !== "string" || typeof body.whatsapp !== "string" || !body.full_name.trim() || !body.whatsapp.trim()) return res.status(400).json({ error: "Nome e WhatsApp sao obrigatorios." });
+
+  if (!bookingWhatsapp(professional)) return res.status(409).json({
+    code: "booking_professional_whatsapp_missing", error: "O WhatsApp deste profissional ainda não está configurado. Escolha outro profissional ou fale com o estúdio.",
+  });
+  if (!validBookingDate(date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time))
+    return res.status(400).json({ error: "Informe uma data e um horário válidos." });
+  if (`${date} ${time}:00` < bookingMinimumStart(new Date())) return res.status(409).json({
+    code: "booking_slot_unavailable", error: "Escolha um horário com pelo menos 24 horas de antecedência (horário de Brasília).",
+  });
 
   const jewelryId = Number(body.jewelry_id || 0) || null;
   const variantId = Number(body.jewelry_variant_id || 0) || null;
@@ -337,11 +423,10 @@ router.post("/api/booking/requests", withFeature("online_booking", async (req, r
   const durationMinutes = bookingItems.filter((item) => item.item_type === "service").reduce((sum, item) => sum + Number(item.duration_minutes || 0) * Number(item.quantity || 1), 0) || Number(service.duration_minutes || 40);
   const slotSelection = { service: { ...service, duration_minutes: durationMinutes,
     scheduling_interval_minutes: Math.max(0, ...serviceRulesSnapshot.map((rule) => Number(rule.scheduling_interval_minutes || 0))),
-    minimum_advance_minutes: Math.max(0, ...serviceRulesSnapshot.map((rule) => Number(rule.minimum_advance_minutes || 0))) }, professionalId, date };
+    minimum_advance_minutes: Math.max(0, ...serviceRulesSnapshot.map((rule) => Number(rule.minimum_advance_minutes || 0))) }, professionalId, date, publicBooking: true };
   const multiItemSlots = await availableBookingSlots(db, slotSelection);
   if (!multiItemSlots.some((slot) => slot.time === time)) {
-    const repeated = (await listAppointments(db, "WHERE a.public_booking_key = ?", [bookingKey]))[0];
-    if (repeated) return res.status(200).json({ ...repeated, idempotent: true });
+    if (await repeatedBookingReceipt(db, req, res, body, bookingKey, null)) return;
     return res.status(409).json({ error: "O horário não está disponível para a duração total dos serviços selecionados.", code: "booking_slot_unavailable" });
   }
   const endTime = addMinutesToTime(time, durationMinutes);
@@ -403,9 +488,14 @@ router.post("/api/booking/requests", withFeature("online_booking", async (req, r
       // Reenvios da mesma solicitação e pedidos para a mesma profissional
       // precisam esperar o commit anterior antes de conferir o horário.
       await tx.get("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", [`booking:${req.tenant.id}:${bookingKey}`]);
-      await tx.get("SELECT id FROM professionals WHERE id=? FOR UPDATE", [professionalId]);
+      const link = await getPublicBookingLink(tx, token, { lock: true, allowUsed: true });
       const repeated = await tx.get("SELECT id FROM appointments WHERE public_booking_key=?", [bookingKey]);
-      if (repeated) return { appointmentId: repeated.id, paymentIntent: null, idempotent: true };
+      if (repeated && (!link || link.appointment_id === repeated.id))
+        return { appointmentId: repeated.id, paymentIntent: null, idempotent: true };
+      if (link?.used_at) throw new BookingLinkError(409, "booking_link_used", "Este link de agendamento já foi utilizado.");
+      const currentProfessional = await tx.get("SELECT id,active,whatsapp,phone FROM professionals WHERE id=? FOR UPDATE", [professionalId]);
+      if (!currentProfessional?.active || !bookingWhatsapp(currentProfessional))
+        throw new BookingSlotConflict("Este profissional não está disponível para agendamento online.");
       const currentSlots = await availableBookingSlots(tx, slotSelection);
       if (!currentSlots.some((slot) => slot.time === time)) {
         throw new BookingSlotConflict("O horário acabou de ser ocupado. Escolha outro horário disponível.");
@@ -428,8 +518,8 @@ router.post("/api/booking/requests", withFeature("online_booking", async (req, r
       }
       const result = await tx.run(
         `INSERT INTO appointments
-          (client_id, professional_id, service_id, jewelry_id, jewelry_variant_id, procedure, description, piercing_region, appointment_date, appointment_time, end_time, duration_minutes, total_value, deposit_value, remaining_value, deposit_payment_method, remaining_payment_method, status, source, public_booking_key, notes, reference_photo_url, payment_proof_url, service_rules_snapshot, operational_requirements_snapshot, subtotal_value, service_value, jewelry_value, discount_value, coupon_id, coupon_code, coupon_snapshot)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+          (client_id, professional_id, service_id, jewelry_id, jewelry_variant_id, procedure, description, piercing_region, appointment_date, appointment_time, end_time, duration_minutes, total_value, deposit_value, remaining_value, deposit_payment_method, remaining_payment_method, status, source, public_booking_key, notes, reference_photo_url, payment_proof_url, service_rules_snapshot, operational_requirements_snapshot, subtotal_value, service_value, jewelry_value, discount_value, coupon_id, coupon_code, coupon_snapshot, requires_whatsapp_confirmation)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE) RETURNING id`,
         [
           client.id,
           professionalId,
@@ -448,7 +538,7 @@ router.post("/api/booking/requests", withFeature("online_booking", async (req, r
           remainingValue,
           "Pix",
           "Pix",
-          "awaiting_deposit_proof",
+          WHATSAPP_PENDING,
           "public_booking",
           bookingKey,
           [body.notes || "", body.selected_color ? `Observação de cor: ${body.selected_color}` : ""].filter(Boolean).join("\n"),
@@ -523,6 +613,15 @@ router.post("/api/booking/requests", withFeature("online_booking", async (req, r
               idempotencyKey: `booking:${bookingKey}:deposit`
             })
           : null;
+      if (link) {
+        const consumed = await tx.get(
+          `UPDATE public_booking_links SET used_at=clock_timestamp(),appointment_id=?
+           WHERE id=? AND used_at IS NULL AND expires_at>clock_timestamp() RETURNING id`,
+          [result.returnedId, link.id],
+        );
+        if (!consumed) throw new BookingLinkError(410, "booking_link_expired", "Este link de agendamento expirou.");
+      }
+      await registerPrivateFiles(tx, Object.values(req.files || {}).flat(), "public_booking", result.returnedId);
       return { appointmentId: result.returnedId, paymentIntent: intent };
     });
   } catch (error) {
@@ -533,8 +632,8 @@ router.post("/api/booking/requests", withFeature("online_booking", async (req, r
   }
   const { appointmentId } = outcome;
   if (outcome.idempotent) {
-    const repeated = (await listAppointments(db, "WHERE a.id = ?", [appointmentId]))[0];
-    return res.status(200).json({ ...repeated, idempotent: true });
+    if (await repeatedBookingReceipt(db, req, res, body, bookingKey, appointmentId)) return;
+    return res.status(409).json({ error: "Agendamento indisponível." });
   }
   let paymentIntent = outcome.paymentIntent;
 
@@ -564,16 +663,6 @@ router.post("/api/booking/requests", withFeature("online_booking", async (req, r
   }
 
   const appointment = await listAppointments(db, "WHERE a.id = ?", [appointmentId]).then((rows) => rows[0]);
-  const proofMessage = [
-    `Olá, ${professional.name}. Tudo bem?`,
-    `Sou ${String(body.full_name).trim()} e acabei de solicitar meu agendamento na Aura Clinic.`,
-    `${bookedServices.size > 1 ? "Serviços" : "Serviço"}: ${serviceNames}`,
-    jewelry ? `Joia: ${jewelry.name}${variant ? ` - ${variant.variation_name}` : ""}` : "",
-    `Data: ${date} às ${time}`,
-    `Sinal: R$ ${depositValue.toFixed(2).replace(".", ",")}`,
-    "Segue o comprovante do sinal para conferência."
-  ].filter(Boolean).join("\n");
-  const professionalWhatsappUrl = whatsappLink(professional.whatsapp || professional.phone, proofMessage);
   // Fila de notificações fica FORA da transação: é entrega best-effort e não
   // pode fazer o agendamento já confirmado voltar atrás.
   await queueProfessionalBookingNotification(db, {
@@ -586,31 +675,11 @@ router.post("/api/booking/requests", withFeature("online_booking", async (req, r
     storeName: await getStoreName(db, req.tenant?.name)
   });
   await scheduleAppointmentClientAutomations(db, appointmentId);
-  // A ficha casada pelo WhatsApp pode ser de outra pessoa: a resposta (e o
-  // link de WhatsApp acima) devolve só o que o solicitante digitou, nunca o
-  // nome/Instagram cadastrados na clínica.
-  res.status(201).json({
-    ...appointment,
-    full_name: String(body.full_name).trim(),
-    whatsapp: String(body.whatsapp).trim(),
-    instagram: String(body.instagram || "").trim() || null,
-    service_value: serviceValue,
-    jewelry_value: jewelryValue,
-    discount_value: Number((serviceValue + jewelryValue - totalValue).toFixed(2)),
-    items: bookingItems,
-    payment_intent: publicPaymentIntent(paymentIntent),
-    professional_whatsapp_url: professionalWhatsappUrl,
-    // Link da fatura hospedada pelo Asaas. É o que a tela abre para o cliente
-    // pagar; `null` quando não há gateway ou quando ele falhou na criação.
-    payment_url: paymentIntent?.invoice_url || null,
-    online_payment_available: Boolean(paymentIntent?.online_payment_available),
-    // A instrução muda com o caminho disponível: mandar o cliente enviar
-    // comprovante quando existe link de pagamento é ruído, e o contrário é pior
-    // ainda — ele ficaria esperando um link que nunca vem.
-    payment_instructions: paymentIntent?.online_payment_available
-      ? "Pague o sinal pelo link para confirmar seu horário. A confirmação é automática assim que o pagamento cair."
-      : "Envie o comprovante do sinal pelo WhatsApp. A Aura confirma o horário após conferência manual."
-  });
+  res.status(201).json(bookingReceipt({
+    appointment, body, professional, intent: paymentIntent, storeName: await getStoreName(db, req.tenant.name),
+    items: bookingItems, services: serviceNames,
+    jewelry: jewelry ? [jewelry.name, variant?.variation_name].filter(Boolean).join(" · ") : "",
+  }));
 }));
 
 export default router;

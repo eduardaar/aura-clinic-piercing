@@ -16,7 +16,7 @@ test("liberações persistem por profissional e restringem datas, slots e envio 
     assert.equal(service.status, 201, JSON.stringify(service.json));
     const professional = await api("/professionals", {
       method: "POST",
-      body: { name: "Profissional", service_ids: [service.json.id] },
+      body: { name: "Profissional", whatsapp: "11988881111", service_ids: [service.json.id] },
     });
     assert.equal(professional.status, 201, JSON.stringify(professional.json));
     const professionalId = professional.json.id;

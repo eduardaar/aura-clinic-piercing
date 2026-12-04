@@ -20,9 +20,16 @@ import {
   sessionInput,
   settleTattooReceivable,
   tattooAppointment,
-  tattooPhone,
   validTime,
 } from "../services/tattoo.js";
+import {
+  listTattooAnamneses,
+  newTattooAnamnesis,
+  readTattooAnamnesis,
+  saveTattooAnamnesis,
+  tattooAnamnesisTemplate,
+  writeTattooAnamnesisPdf,
+} from "../services/tattooAnamnesis.js";
 import { localDate, localMonth, localTimestamp } from "../services/utils.js";
 
 const router = Router();
@@ -65,6 +72,16 @@ function tattooRoute(handler) {
     },
     { tattoo: true },
   );
+}
+
+function anamnesisRoute(handler) {
+  return tattooRoute((req, res, db, professional) => {
+    res.set("Cache-Control", "private, no-store");
+    if (req.user.role !== "tattoo") {
+      throw new FinancialRuleError("A ficha é restrita ao tatuador vinculado ao cliente.", 403);
+    }
+    return handler(req, res, db, professional);
+  });
 }
 
 function checkOpen(appointment) {
@@ -263,15 +280,14 @@ router.get(
 router.post(
   `${root}/clients/lookup`,
   tattooRoute(async (req, res, db) => {
-    res.json({ client: (await lookupTattooClient(db, tattooPhone(req.body?.phone))) || null });
+    res.json({ client: (await lookupTattooClient(db, req.body)) || null });
   }),
 );
 
 router.post(
   `${root}/clients`,
   tattooRoute(async (req, res, db, professional) => {
-    const phone = tattooPhone(req.body?.phone);
-    if (!(await lookupTattooClient(db, phone)) && !(await requireWithinLimit(req, res, "clients", db))) return;
+    if (!(await lookupTattooClient(db, req.body)) && !(await requireWithinLimit(req, res, "clients", db))) return;
     res.status(201).json(await linkTattooClient(db, professional.id, req.body, req));
   }),
 );
@@ -508,25 +524,62 @@ router.post(
   }),
 );
 
-router.get(
-  `${root}/sessions/:id/anamnesis`,
-  tattooRoute(async (req, res, db, professional) => {
-    const appointment = await tattooAppointment(db, req.params.id, professional.id);
-    const form = await db.get("SELECT template_version, signed_at FROM tattoo_anamneses WHERE appointment_id=?", [
-      appointment.id,
-    ]);
-    res.json({ exists: Boolean(form), signed_at: form?.signed_at || null, template_available: false });
-  }),
-);
+const anamnesisPath = `${root}/clients/:clientId/anamneses`;
 
-router.post(
-  `${root}/sessions/:id/anamnesis`,
-  tattooRoute(async (req, res, db, professional) => {
-    const appointment = await tattooAppointment(db, req.params.id, professional.id);
-    await db.run("INSERT INTO tattoo_anamneses (appointment_id) VALUES (?) ON CONFLICT DO NOTHING", [appointment.id]);
-    res.status(201).json({ exists: true, template_available: false });
-  }),
-);
+router.get(anamnesisPath, anamnesisRoute(async (req, res, db, professional) => {
+  res.json({
+    items: await listTattooAnamneses(db, professional.id, req.params.clientId),
+    template: tattooAnamnesisTemplate,
+    professional: professional.name,
+    establishment: req.tenant.name,
+  });
+}));
+
+router.post(anamnesisPath, anamnesisRoute(async (req, res, db, professional) => {
+  const item = await newTattooAnamnesis(db, req, professional, req.params.clientId);
+  res.status(201).json({ item });
+}));
+
+router.get(`${anamnesisPath}/:id`, anamnesisRoute(async (req, res, db, professional) => {
+  const item = await readTattooAnamnesis(db, req, professional.id, req.params.clientId, req.params.id);
+  res.json({ item });
+}));
+
+router.patch(`${anamnesisPath}/:id`, anamnesisRoute(async (req, res, db, professional) => {
+  const item = await saveTattooAnamnesis(db, req, professional, req.params.clientId, req.params.id);
+  res.json({ item });
+}));
+
+router.post(`${anamnesisPath}/:id/sign`, anamnesisRoute(async (req, res, db, professional) => {
+  const item = await saveTattooAnamnesis(db, req, professional, req.params.clientId, req.params.id, true);
+  res.json({ item });
+}));
+
+router.get(`${anamnesisPath}/:id/pdf`, anamnesisRoute(async (req, res, db, professional) => {
+  const item = await readTattooAnamnesis(db, req, professional.id, req.params.clientId, req.params.id, "anamnesis_export");
+  if (!item.signed_at) throw new FinancialRuleError("Conclua a assinatura para exportar o PDF.", 409);
+  res.set({
+    "Content-Type": "application/pdf",
+    "Content-Disposition": `inline; filename="anamnese-tatuagem-${item.id}.pdf"`,
+  });
+  writeTattooAnamnesisPdf(res, item);
+}));
+
+router.get(`${root}/sessions/:id/anamnesis`, anamnesisRoute(async (req, res, db, professional) => {
+  const appointment = await tattooAppointment(db, req.params.id, professional.id);
+  const items = await listTattooAnamneses(db, professional.id, appointment.client_id, appointment.id);
+  res.json({
+    items, exists: Boolean(items.length), signed_at: items.find((item) => item.signed_at)?.signed_at || null,
+    template_available: true, template: tattooAnamnesisTemplate,
+    professional: professional.name, establishment: req.tenant.name,
+  });
+}));
+
+router.post(`${root}/sessions/:id/anamnesis`, anamnesisRoute(async (req, res, db, professional) => {
+  const appointment = await tattooAppointment(db, req.params.id, professional.id);
+  const item = await newTattooAnamnesis(db, req, professional, appointment.client_id, appointment);
+  res.status(201).json({ item, exists: true, template_available: true });
+}));
 
 router.get(
   `${root}/finance`,

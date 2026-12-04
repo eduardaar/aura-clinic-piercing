@@ -213,7 +213,7 @@ const VALUE_LABELS = {
   info: "Informativa", warning: "Atenção", critical: "Crítica", expired: "Vencido", expiring: "Próximo do vencimento",
   exhausted: "Esgotado", available: "Disponível", draft: "Rascunho", confirmed: "Confirmada", cancelled: "Cancelada",
   // Atendimento, pagamentos, ajustes, indicadores e comissões
-  nao_compareceu: "Não compareceu", awaiting_deposit_proof: "Aguardando comprovante", devolvida: "Devolvida",
+  nao_compareceu: "Não compareceu", awaiting_deposit_proof: "Aguardando comprovante", awaiting_whatsapp_confirmation: "Aguardando confirmação pelo WhatsApp", devolvida: "Devolvida",
   credito_aplicado: "Crédito aplicado", credito_cliente: "Crédito do cliente", refunded: "Estornado", estornado: "Estornado",
   canceled: "Cancelado", ativo: "Ativo", anulado: "Anulado", ativa: "Ativa", estornada: "Estornada",
   aprovado: "Aprovado", reprovado: "Reprovado", nao_informado: "Não informado",

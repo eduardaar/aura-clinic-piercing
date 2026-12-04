@@ -654,6 +654,7 @@ router.get("/api/finance/export.pdf", withFeature("basic_finance", async (req, r
   writePdfMetric(doc, "Valores pendentes", report.forecast.pending);
   writePdfMetric(doc, "Despesas fixas", report.expensesSummary.fixed_total);
   writePdfMetric(doc, "Despesas variaveis", report.expensesSummary.variable_total);
+  writePdfMetric(doc, "Custo de joias e componentes utilizados", report.profit.composition_cost);
   writePdfMetric(doc, "Lucro estimado", report.profit.estimated);
   doc.moveDown().fontSize(13).text("Formas de pagamento mais usadas");
   report.methods.forEach((item) => {
@@ -682,6 +683,7 @@ router.get("/api/finance/export.xlsx", withFeature("basic_finance", async (req, 
     { label: "Valores pendentes", value: report.forecast.pending || 0 },
     { label: "Despesas fixas", value: report.expensesSummary.fixed_total || 0 },
     { label: "Despesas variaveis", value: report.expensesSummary.variable_total || 0 },
+    { label: "Custo de joias e componentes utilizados", value: report.profit.composition_cost || 0 },
     { label: "Lucro estimado", value: report.profit.estimated || 0 }
   ]);
 

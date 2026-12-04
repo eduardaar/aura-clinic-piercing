@@ -1,0 +1,49 @@
+.jewelry-composition-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 1rem;
+}
+.jewelry-composition-card {
+  background: var(--surface, #fff);
+  border: 1px solid var(--line, #e5ded3);
+  border-radius: 14px;
+  padding: 1rem;
+  min-width: 0;
+}
+.jewelry-composition-card header { display: flex; align-items: center; gap: .7rem; }
+.jewelry-composition-card h3, .jewelry-composition-card p { margin: 0; overflow-wrap: anywhere; }
+.jewelry-composition-card header p,
+.jewelry-composition-history span { color: var(--muted, #655a50); font-size: .85rem; }
+.jewelry-composition-toolbar, .jewelry-composition-status {
+  display: flex;
+  gap: .65rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.jewelry-composition-toolbar > .ui-input-field { flex: 1 1 240px; }
+.jewelry-composition-status { font-size: .88rem; }
+.jewelry-composition-picture {
+  display: block; width: 48px; height: 48px; border-radius: 8px; object-fit: cover; flex-shrink: 0;
+}
+.jewelry-composition-icon {
+  display: grid; place-items: center; color: #795d34; background: #f8f5f0;
+}
+.jewelry-component-list, .jewelry-composition-history { list-style: none; padding: 0; margin: 0; display: grid; gap: .55rem; }
+.jewelry-component-list li {
+  display: flex;
+  gap: .55rem;
+  align-items: center;
+  padding: .4rem 0;
+  border-bottom: 1px solid var(--line, #e5ded3);
+  overflow-wrap: anywhere;
+}
+.jewelry-component-list li > div { flex: 1; min-width: 0; }
+.jewelry-component-list .jewelry-composition-picture { width: 36px; height: 36px; }
+.jewelry-component-list li small, .jewelry-composition-editor-row small { display: block; }
+.jewelry-component-list li span:not(.jewelry-composition-icon) { font-size: .82rem; text-align: end; }
+.jewelry-component-shortage { color: #9b3030; }
+.jewelry-composition-check { display: flex; align-items: center; gap: .5rem; min-height: 44px; }
+.jewelry-composition-editor-row, .jewelry-composition-history li {
+  padding: .7rem; background: var(--surface-soft, #f8f5f0); border-radius: 8px;
+  display: grid; gap: .45rem; overflow-wrap: anywhere;
+}

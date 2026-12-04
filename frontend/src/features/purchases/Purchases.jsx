@@ -8,7 +8,7 @@ import {
   StepNavigator,
   ValidationSummary,
 } from "../../components/common/FormWorkflow";
-import { Button, Input, Metric, PaymentSelect, Select, StatusBadge, Textarea } from "../../components/common/Ui";
+import { Checkbox, Button, Input, Metric, PaymentSelect, Select, StatusBadge, Textarea } from "../../components/common/Ui";
 import { CrudHeader, Modal, RowActions } from "../../components/common/Crud";
 import { DataView } from "../../components/common/DataView";
 import { ApiError, Loading } from "../../components/common/Feedback";
@@ -49,6 +49,11 @@ function emptyPurchase() {
 function emptyItem() {
   return { item_type: "product", product_id: "", consumable_id: "", product_variant_id: "", quantity: /** @type {string | number} */ (1), unit_cost: /** @type {string | number} */ (""),
     purchase_unit: "unidade",
+    composition_receipt: "split",
+    composition_weights: /** @type {Record<string, string>} */ ({}),
+    manual_composition_weights: false,
+    batch_code: "",
+    expiry_date: "",
     stock_conversion_factor: /** @type {string | number} */ (1),
     new_inventory_item: /** @type {Record<string, any> | null} */ (null),
   };
@@ -122,6 +127,10 @@ export function Purchases({ onNavigate, createSignal = 0 }) {
   const selectedConsumable = safeConsumables.find((item) => String(item.id) === String(line.consumable_id));
   const variants = asArray(selectedProduct?.variants).filter((item) => Number(item.is_active ?? 1));
   const selectedVariant = variants.find((item) => String(item.id) === String(line.product_variant_id));
+  const compositions = useFetch(selectedProduct?.composition_kind === "composed"
+    ? `/inventory/compositions?product_id=${selectedProduct.id}` : null);
+  const selectedComposition = asArray(compositions.data).find((row) => Number(row.variant_id || 0) === Number(line.product_variant_id || 0));
+  const componentKey = (part) => `${part.component_id}:${part.variant_id || 0}`;
   const productsTotal = items.reduce((sum, item) => sum + asNumber(item.quantity) * asNumber(item.unit_cost), 0);
   const total = Math.max(0, productsTotal + asNumber(form.freight_value) - asNumber(form.discount_value));
   const currentMonth = new Date().toISOString().slice(0, 7);
@@ -202,6 +211,7 @@ export function Purchases({ onNavigate, createSignal = 0 }) {
     setLine({
       ...line,
       product_variant_id: variantId,
+      composition_weights: {},
       unit_cost: variant ? Number(variant.cost_value ?? variant.purchase_cost ?? 0) * Number(line.stock_conversion_factor || 1) : line.unit_cost,
     });
   }
@@ -209,6 +219,12 @@ export function Purchases({ onNavigate, createSignal = 0 }) {
   function addItem() {
     const isConsumable = line.item_type === "consumable";
     const newItem = line.new_inventory_item;
+    const splitting = selectedProduct?.composition_kind === "composed" && line.composition_receipt === "split";
+    if (splitting && !selectedComposition) return setError("Cadastre a composição desta variação ou escolha receber as peças montadas.");
+    if (splitting && line.manual_composition_weights && !selectedComposition.components.every((part) =>
+      /^\d+$/.test(line.composition_weights[componentKey(part)] || "") &&
+      Number(line.composition_weights[componentKey(part)]) >= 1 && Number(line.composition_weights[componentKey(part)]) <= 1000000))
+      return setError("Informe um peso inteiro positivo para cada componente da composição.");
     if (newItem && !String(newItem.name || "").trim()) return setError("Informe o nome do novo produto ou material.");
     if (!newItem && isConsumable && !selectedConsumable) return setError("Selecione um material para adicionar.");
     if (!newItem && !isConsumable && !selectedProduct) return setError("Selecione um produto para adicionar.");
@@ -238,6 +254,12 @@ export function Purchases({ onNavigate, createSignal = 0 }) {
       stock_conversion_factor: Number(line.stock_conversion_factor || 1),
       purchase_unit: line.purchase_unit || "unidade",
       unit_cost: Number(line.unit_cost),
+      batch_code: line.batch_code,
+      expiry_date: line.expiry_date || null,
+      ...(selectedProduct?.composition_kind === "composed" ? {
+        composition_receipt: line.composition_receipt,
+        composition_weights: splitting && line.manual_composition_weights ? line.composition_weights : undefined,
+      } : {}),
       };
     setItems((current) => editingItemKey
       ? current.map((item) => (item.row_key === editingItemKey ? nextItem : item))
@@ -260,6 +282,11 @@ export function Purchases({ onNavigate, createSignal = 0 }) {
       stock_conversion_factor: Number(item.stock_conversion_factor || 1),
       purchase_unit: item.purchase_unit || "unidade",
       new_inventory_item: item.new_inventory_item || null,
+      composition_receipt: item.composition_receipt || "split",
+      composition_weights: item.composition_weights || {},
+      manual_composition_weights: Boolean(item.composition_weights),
+      batch_code: item.batch_code || "",
+      expiry_date: item.expiry_date || "",
     });
   }
 
@@ -386,7 +413,7 @@ export function Purchases({ onNavigate, createSignal = 0 }) {
     if (!response.ok) return setError(payload.error || "Não foi possível registrar a compra.");
     draft.clearDraft();
     setModalOpen(false);
-    invalidate("/purchases", "/jewelry", "/inventory", "/finance/ledger", "/finance", "/dashboard");
+    invalidate("/purchases", "/jewelry", "/inventory", "/options", "/finance/ledger", "/finance", "/dashboard");
   }
 
   async function openDetails(item) {
@@ -707,7 +734,40 @@ export function Purchases({ onNavigate, createSignal = 0 }) {
                 value={line.unit_cost}
                 onChange={(unit_cost) => setLine({ ...line, unit_cost })}
               />
+              {(selectedProduct?.track_lots || ["composed", "component"].includes(selectedProduct?.composition_kind)) && (
+                <>
+                  <Input label="Lote do fornecedor" value={line.batch_code} onChange={(batch_code) => setLine({ ...line, batch_code })} />
+                  <Input label="Validade do lote" type="date" value={line.expiry_date} onChange={(expiry_date) => setLine({ ...line, expiry_date })} />
+                </>
+              )}
+              {selectedProduct?.composition_kind === "composed" && (
+                <Select label="Receber joia composta" value={line.composition_receipt}
+                  onChange={(composition_receipt) => setLine({ ...line, composition_receipt })}>
+                  <option value="split">Dar entrada nos componentes</option>
+                  <option value="whole">Manter as joias montadas</option>
+                </Select>
+              )}
             </div>
+            {selectedProduct?.composition_kind === "composed" && line.composition_receipt === "split" && (
+              <div className="stack">
+                {selectedComposition ? (
+                  <>
+                    <ul>{selectedComposition.components.map((part) => <li key={componentKey(part)}>
+                      {part.quantity * Number(line.quantity || 0) * Number(line.stock_conversion_factor || 1)} × {part.name}{part.sku && ` · ${part.sku}`}
+                    </li>)}</ul>
+                    <Checkbox checked={line.manual_composition_weights} label="Ratear custo manualmente nesta compra"
+                      onChange={(manual_composition_weights) => setLine({ ...line, manual_composition_weights })} />
+                    {line.manual_composition_weights && <div className="form-grid">
+                      {selectedComposition.components.map((part) => <Input key={componentKey(part)}
+                        label={`Peso de rateio · ${part.name}${part.sku ? ` (${part.sku})` : ""}`} type="number" min={1} max={1000000}
+                        value={line.composition_weights[componentKey(part)] || ""} onChange={(value) => setLine({
+                          ...line, composition_weights: { ...line.composition_weights, [componentKey(part)]: value },
+                        })} />)}
+                    </div>}
+                  </>
+                ) : <p className="field-hint">{compositions.loading ? "Carregando composição…" : "Esta variação ainda não tem composição cadastrada."}</p>}
+              </div>
+            )}
             <Button variant="secondary" type="button" onClick={() => setLine({ ...emptyItem(), item_type: line.item_type, new_inventory_item: line.new_inventory_item ? null : { name: "", stock_unit: "unidade" } })}>
               {line.new_inventory_item ? "Escolher item já cadastrado" : "Cadastrar novo item nesta compra"}
             </Button>
@@ -724,7 +784,7 @@ export function Purchases({ onNavigate, createSignal = 0 }) {
               ariaLabel="Itens da compra"
               getKey={(item) => item.row_key}
               columns={[
-                { key: "item", label: "Item", render: (item) => item.item_name },
+                { key: "item", label: "Item", render: (item) => item.composition_receipt === "split" ? `${item.item_name} · Entrada por componentes` : item.item_name },
                 { key: "type", label: "Tipo", render: (item) => (item.item_type === "consumable" ? "Material" : "Revenda"),
                       },
                 { key: "quantity", label: "Qtd.", value: (item) => item.quantity },

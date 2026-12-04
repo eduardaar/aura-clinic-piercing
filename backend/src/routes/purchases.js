@@ -11,12 +11,13 @@ import {
   listPurchases
 } from "../services/purchases.js";
 import { NfeImportError, previewNfeImport } from "../services/nfeImport.js";
+import { CompositionError } from "../services/jewelryComposition.js";
 import { recordAudit } from "../services/audit.js";
 
 const router = Router();
 
 function purchaseError(res, error) {
-  if (!(error instanceof PurchaseValidationError) && !(error instanceof NfeImportError)) return false;
+  if (!(error instanceof PurchaseValidationError) && !(error instanceof NfeImportError) && !(error instanceof CompositionError)) return false;
   res.status(error.status).json({ error: error.message });
   return true;
 }

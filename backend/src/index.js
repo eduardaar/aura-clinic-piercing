@@ -112,7 +112,7 @@ app.use(cors({
   },
   credentials: true,
   methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Authorization", "Content-Type", "X-Tenant", "X-Clinic", "Idempotency-Key"],
+  allowedHeaders: ["Authorization", "Content-Type", "X-Tenant", "X-Clinic", "Idempotency-Key", "X-Booking-Link"],
   maxAge: 600
 }));
 app.use(express.json({ limit: "1mb", strict: true }));

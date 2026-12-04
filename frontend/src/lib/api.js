@@ -402,23 +402,24 @@ export function useApiInvalidate() {
  * Leitura de rota pública, SEM cache do TanStack Query (as telas públicas são
  * de vida curta e não compartilham estado com o app autenticado).
  * @param {string} path
+ * @param {HeadersInit} [headers]
  * @returns {{ data: any | { error: string } | null }}
  */
-export function usePublicFetch(path) {
+export function usePublicFetch(path, headers) {
   /** @type {[any, (value: any) => void]} */
   const [data, setData] = useState(null);
   useEffect(() => {
     let active = true;
     // Rotas públicas também precisam identificar a clínica via X-Tenant.
-    publicApiFetch(path)
+    publicApiFetch(path, { headers })
       .then(async (res) => {
         const json = await res.json().catch(() => ({}));
-        if (!res.ok) return { error: json.error || "Não foi possível carregar os dados." };
+        if (!res.ok) return { error: json.error || "Não foi possível carregar os dados.", code: json.code, renewal_whatsapp_url: json.renewal_whatsapp_url };
         return json;
       })
       .then((json) => active && setData(json))
       .catch(() => active && setData({ error: "Não foi possível conectar com a API." }));
     return () => { active = false; };
-  }, [path]);
+  }, [path, headers]);
   return { data };
 }

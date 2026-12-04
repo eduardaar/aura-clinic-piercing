@@ -476,12 +476,12 @@ describe("Lista de profissionais — coluna Comissão", () => {
 describe("Novo Agendamento — área de trabalho", () => {
   const seed = { full_name: "Ana", whatsapp: "11999990000", professional_id: "7", appointment_date: "2026-10-01", appointment_time: "14:00", service_id: 1 };
 
-  function renderCreate() {
+  function renderCreate(serviceItems = []) {
     const onSaved = vi.fn();
     render(
       <AppointmentCreateModal
         seed={seed}
-        options={{ serviceItems: [], professionals: [{ id: 7, name: "Bia" }] }}
+        options={{ serviceItems, professionals: [{ id: 7, name: "Bia" }] }}
         clients={[]}
         services={services}
         procedures={[]}
@@ -532,6 +532,31 @@ describe("Novo Agendamento — área de trabalho", () => {
     expect(body.status).toBe("pendente");
     expect(body).not.toHaveProperty("deposit_manual");
     expect(body.appointment_items).toHaveLength(1);
+  });
+
+  it("salva a variação escolhida pelo SKU na primeira seleção com o preço e o estoque da opção", async () => {
+    const user = userEvent.setup();
+    const { onSaved } = renderCreate([{
+      id: 8, name: "Labret com cristal", sale_value: 71,
+      variants: [
+        { id: 81, sku: "LAB-08", variation_name: "Dourado · 8 mm", quantity: 10, sale_value: 71 },
+        { id: 82, sku: "LAB-10", variation_name: "Prata · 10 mm", quantity: 2, sale_value: 99 },
+      ],
+    }]);
+    await user.click(screen.getByRole("button", { name: "Continuar" }));
+    await user.type(screen.getByLabelText("Região"), "Hélix");
+    await user.click(screen.getByRole("combobox", { name: "Joia" }));
+    await user.type(screen.getByRole("textbox", { name: "Buscar joia" }), "LAB-10");
+    const choice = await screen.findByRole("option", { name: /SKU: LAB-10/ });
+    expect(within(choice).getByRole("img", { name: "Sem foto" })).toBeVisible();
+    await user.click(choice);
+    expect(screen.getByRole("combobox", { name: "Variação" })).toHaveTextContent("Prata · 10 mm · 2 pronta(s)");
+    await user.click(screen.getByRole("button", { name: "Salvar agendamento" }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    const [body] = postBodies();
+    expect(body.appointment_items[0]).toMatchObject({
+      jewelry_id: "8", jewelry_variant_id: "82", jewelry_unit_price: 99, quantity: 1,
+    });
   });
 
   it("sem permissão de desconto, o POST não leva manual_discount_value", async () => {

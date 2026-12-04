@@ -2519,6 +2519,12 @@ input:focus, select:focus, textarea:focus {
   box-shadow: 0 16px 35px rgba(26, 29, 35, .16);
 }
 .ui-select-viewport { padding: 5px; }
+.ui-select-content.is-searchable { display: flex; flex-direction: column; }
+.ui-select-content.is-searchable .ui-select-viewport { min-height: 0; }
+.ui-select-search { flex: none; padding: 8px; border-bottom: 1px solid var(--line); }
+.ui-select-search input { min-height: 40px; width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: inherit; }
+.ui-select-item[hidden] { display: none; }
+.ui-select-no-results { margin: 0; padding: 11px; color: var(--muted); }
 .ui-select-item {
   position: relative;
   display: flex;

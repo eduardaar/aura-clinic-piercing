@@ -38,7 +38,7 @@ export function mergeClientData(destination, source) {
 }
 
 const SAFE_IDENTIFIER = /^[a-z_][a-z0-9_]*$/;
-const IMMUTABLE_CLIENT_REFERENCES = new Set(["privacy_audit_logs"]);
+const IMMUTABLE_CLIENT_REFERENCES = new Set(["privacy_audit_logs", "tattoo_anamnesis_versions"]);
 
 export async function mergeClients(db, { sourceId, targetId, reason, actor, req }) {
   sourceId = Number(sourceId);

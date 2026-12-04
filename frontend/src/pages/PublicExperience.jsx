@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
   ChevronLeft,
@@ -21,6 +21,7 @@ import {
   Star
 } from "lucide-react";
 import { Loading, ApiError } from "../components/common/Feedback";
+import { bookingLinkError, publicSlotHasLeadTime, readPublicBookingToken } from "../lib/publicBooking";
 import { PublicBookingCalendar } from "../components/common/PublicBookingCalendar";
 import { Accordion, Checkbox, Input, Select } from "../components/common/Ui";
 import { ServiceCard, ServiceImage, ServiceInfoBlock, formatServicePrice } from "../components/common/ServicePresentation";
@@ -2307,7 +2308,9 @@ function BookingStepBack({ onBack, label = "Voltar" }) {
 }
 
 export function PublicBooking() {
-  const { data } = usePublicFetch("/booking/config");
+  const [bookingLink] = useState(readPublicBookingToken);
+  const bookingHeaders = useMemo(() => bookingLink === null ? undefined : { "X-Booking-Link": bookingLink }, [bookingLink]);
+  const { data } = usePublicFetch("/booking/config", bookingHeaders);
   const { data: catalogData } = usePublicFetch("/catalog");
   const [step, setStep] = useState(() => {
     const params = new URLSearchParams(window.location.search);
@@ -2322,6 +2325,8 @@ export function PublicBooking() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [confirmed, setConfirmed] = useState(null);
+  const [accessError, setAccessError] = useState(null);
+  const [clock, setClock] = useState(Date.now);
   const [serviceIds, setServiceIds] = useState([]);
   const [serviceSearch, setServiceSearch] = useState("");
   const [serviceCategory, setServiceCategory] = useState("");
@@ -2376,6 +2381,13 @@ export function PublicBooking() {
   const brandName = String(theme.brand_name || catalogData?.company_display_name || catalogData?.brand_name || "Estúdio").trim();
   const brandLogo = String(theme.logo_url || "").trim();
   const whatsappPhone = String(catalogData?.whatsapp_phone || "").trim();
+  const validSlots = slots.filter((slot) => publicSlotHasLeadTime(form.appointment_date, slot.time, clock));
+
+  useEffect(() => {
+    if (confirmed) return;
+    const timer = window.setInterval(() => setClock(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
+  }, [confirmed]);
 
   useEffect(() => {
     if (!data || data.error) return;
@@ -2405,10 +2417,11 @@ export function PublicBooking() {
       setLoadingSlots(true);
       try {
         const params = new URLSearchParams({ service_id: String(form.service_id), service_ids: selectedServiceKey, professional_id: String(form.professional_id), date: form.appointment_date });
-        const response = await publicApiFetch(`/booking/slots?${params}`);
+        const response = await publicApiFetch(`/booking/slots?${params}`, { headers: bookingHeaders });
       const json = await response.json().catch(() => ({}));
         if (cancelled) return;
-        const nextSlots = response.ok ? asArray(json.slots) : [];
+        if (bookingLinkError(json.code)) setAccessError(json);
+        const nextSlots = response.ok ? asArray(json.slots).filter((slot) => publicSlotHasLeadTime(form.appointment_date, slot.time)) : [];
         setSlots(nextSlots);
       setError(response.ok ? "" : json.error || "Não foi possível carregar os horários.");
         setForm((current) =>
@@ -2430,7 +2443,7 @@ export function PublicBooking() {
     return () => {
       cancelled = true;
     };
-  }, [form.service_id, selectedServiceKey, form.professional_id, form.appointment_date, slotRefresh]);
+  }, [form.service_id, selectedServiceKey, form.professional_id, form.appointment_date, slotRefresh, bookingHeaders]);
 
   // A troca de etapa leva o cliente ao topo do conteúdo novo, e não ao meio da
   // página anterior (os cartões de serviço podem ser longos no celular).
@@ -2441,6 +2454,26 @@ export function PublicBooking() {
   }, [step]);
 
   if (!data) return <Loading />;
+  const expired = data.link_expires_at && new Date(data.link_expires_at).getTime() <= clock;
+  const linkProblem = accessError || (bookingLinkError(data.code) ? data : null);
+  if (!confirmed && (linkProblem || expired)) {
+    const renewal = linkProblem?.renewal_whatsapp_url || (whatsappPhone
+      ? whatsappCatalogUrl("Olá! Preciso de um novo link para agendar um horário.", whatsappPhone)
+      : "");
+    return (
+      <main className="public-booking-page service-presentation-theme">
+        <section className="booking-shell">
+          <div className="booking-panel booking-confirmation">
+            <Clock size={38} aria-hidden="true" />
+            <h1>{linkProblem?.error || "Este link de agendamento expirou."}</h1>
+            <p>Solicite um novo link à equipe para escolher seu horário.</p>
+            {renewal && <a className="primary-button booking-wide-button" href={renewal} target="_blank" rel="noreferrer">Solicitar novo link pelo WhatsApp</a>}
+            <a className="secondary-button booking-wide-button" href={catalogUrl()}>Voltar ao catálogo</a>
+          </div>
+        </section>
+      </main>
+    );
+  }
   if (data.error) return <ApiError message={data.error} />;
 
   function toggleService(item) {
@@ -2457,6 +2490,13 @@ export function PublicBooking() {
 
   async function submit() {
     if (submitting) return;
+    if (!publicSlotHasLeadTime(form.appointment_date, form.appointment_time)) {
+      setForm((current) => ({ ...current, appointment_time: "" }));
+      setSelectionNotice("Escolha um horário com pelo menos 24 horas de antecedência (horário de Brasília).");
+      setSlotRefresh((current) => current + 1);
+      setStep(4);
+      return;
+    }
     if (asArray(bookingOrderItems).some((item) => !catalogOrderQuantityIsValid(item))) return setError("Corrija as quantidades das joias no pedido antes de solicitar o agendamento.");
     // Última barreira antes do envio: a etapa 5 pode ter sido pulada por link
     // com query string, e o backend devolveria 400 depois do resumo inteiro.
@@ -2484,9 +2524,10 @@ export function PublicBooking() {
     ]));
     body.append("acknowledged_service_ids", JSON.stringify(selectedServices.filter((item) => acknowledgedIds.some((id) => String(id) === String(item.id))).map((item) => item.id)));
     try {
-      const response = await publicApiFetch("/booking/requests", { method: "POST", body });
+      const response = await publicApiFetch("/booking/requests", { method: "POST", body, headers: bookingHeaders });
       const json = await response.json().catch(() => ({}));
       if (!response.ok) {
+        if (bookingLinkError(json.code)) setAccessError(json);
         if (response.status === 409 && json.code === "booking_slot_unavailable") {
           setForm((current) => ({ ...current, appointment_time: "" }));
           setSelectionNotice(json.error || "O horário acabou de ser ocupado. Escolha outro horário.");
@@ -2526,7 +2567,7 @@ export function PublicBooking() {
           <div className="booking-hero">
             <span className="booking-hero-kicker">Agendamento online</span>
             <h1>Reserve seu horário</h1>
-            <p>Escolha o serviço, profissional, data e horário disponível. A equipe confirma manualmente sua solicitação.</p>
+            <p>Escolha o serviço, profissional, data e horário disponível. Horários com pelo menos 24 horas de antecedência, no horário de Brasília.</p>
             <ol className="booking-steps" aria-label="Etapas do agendamento">
               {BOOKING_STEPS.map((label, index) => {
                 const number = index + 1;
@@ -2610,6 +2651,8 @@ export function PublicBooking() {
               serviceId={form.service_id}
               serviceIds={effectiveServiceIds}
               professionalId={form.professional_id}
+              bookingLink={bookingLink}
+              onLinkError={setAccessError}
               value={form.appointment_date}
               onChange={(appointment_date) => {
                   setSelectionNotice("");
@@ -2629,17 +2672,19 @@ export function PublicBooking() {
               serviceId={form.service_id}
               serviceIds={effectiveServiceIds}
               professionalId={form.professional_id}
+              bookingLink={bookingLink}
+              onLinkError={setAccessError}
               value={form.appointment_date}
               onChange={(appointment_date) => { setSelectionNotice(""); setForm({ ...form, appointment_date, appointment_time: "" }); }}
             />
             {loadingSlots && <p className="empty-state">Carregando horários...</p>}
             <div className="slot-grid">
-              {slots.map((slot) => (
+              {validSlots.map((slot) => (
                 <button type="button" key={slot.time} className={form.appointment_time === slot.time ? "active" : ""} aria-pressed={form.appointment_time === slot.time} onClick={() => { setSelectionNotice(""); setForm({ ...form, appointment_time: slot.time }); }}>{slot.time}</button>))}
             </div>
             {error && <span className="form-error">{error}</span>}
-            {!loadingSlots && !slots.length && <p className="empty-state">Nenhum horário disponível nesta data.</p>}
-            <button type="button" className="primary-button booking-wide-button" disabled={!form.appointment_time} onClick={() => setStep(5)}>Continuar</button>
+            {!loadingSlots && !validSlots.length && <p className="empty-state">Nenhum horário disponível nesta data.</p>}
+            <button type="button" className="primary-button booking-wide-button" disabled={!validSlots.some((slot) => slot.time === form.appointment_time)} onClick={() => setStep(5)}>Continuar</button>
           </section>
         )}
         {step === 5 && (
@@ -2769,21 +2814,20 @@ export function PublicBooking() {
           <section className="booking-panel booking-confirmation">
             <CheckCircle2 size={42} />
             <span className="booking-section-kicker">Solicitação enviada</span>
-            <h2>Recebemos sua solicitação</h2>
-            {/* O texto vem do backend porque só ele sabe qual caminho de fato
-                existiu: com link de pagamento, mandar enviar comprovante é
-                ruído; sem link, prometer pagamento online deixa o cliente
-                esperando algo que nunca chega. */}
-            <p>{confirmed?.payment_instructions || "Seu horário ficou aguardando o comprovante do sinal. Envie o comprovante pelo WhatsApp da profissional para a equipe confirmar manualmente."}</p>
+            <h2>Seu horário foi reservado!</h2>
+            <p>Para concluir a confirmação, envie os dados do seu agendamento pelo WhatsApp do profissional responsável.</p>
+            <p><strong>Atenção:</strong> seu agendamento ficará aguardando a confirmação da equipe da Aura Clinic.</p>
+            {confirmed?.payment_instructions && <p>{confirmed.payment_instructions}</p>}
             <strong>{selectedServices.map((item) => item.name).join(", ") || confirmed?.procedure} · {formatLongDate(confirmed?.appointment_date)} às {confirmed?.appointment_time}</strong>
             <p><strong>Sinal:</strong> {currency.format(asNumber(confirmed?.deposit_value ?? selectedDeposit))} · {" "}
               <strong>Restante:</strong> {currency.format(asNumber(confirmed?.remaining_value ?? selectedRemaining))}</p>
-            {confirmed?.online_payment_available && confirmed?.payment_url && (
-              <a className="primary-button booking-wide-button" href={confirmed.payment_url} target="_blank" rel="noreferrer"><CircleDollarSign size={16} /> Pagar o sinal agora</a>
-            )}
             {confirmed?.professional_whatsapp_url && (
-              <a className={confirmed?.online_payment_available ? "secondary-button booking-wide-button" : "primary-button booking-wide-button"} href={confirmed.professional_whatsapp_url} target="_blank" rel="noreferrer"><MessageCircle size={16} /> {" "}
-                {confirmed?.online_payment_available ? "Falar com a profissional" : "Enviar comprovante pelo WhatsApp"}</a>
+              <a className="primary-button booking-wide-button" href={confirmed.professional_whatsapp_url} target="_blank" rel="noreferrer">
+                <MessageCircle size={16} /> Enviar confirmação pelo WhatsApp
+              </a>
+            )}
+            {confirmed?.online_payment_available && confirmed?.payment_url && (
+              <a className="secondary-button booking-wide-button" href={confirmed.payment_url} target="_blank" rel="noreferrer"><CircleDollarSign size={16} /> Pagar o sinal agora</a>
             )}
             <a className="secondary-button booking-wide-button" href={catalogUrl()}>Voltar ao catálogo</a>
           </section>

@@ -17,7 +17,7 @@ export function appointmentCountdown(item, now = new Date()) {
 }
 
 export function upcomingAppointmentsAt(appointments, now = new Date()) {
-  return appointments.filter((item) => ["pendente", "awaiting_deposit_proof", "confirmado", "chegou"].includes(item.status)
+  return appointments.filter((item) => ["pendente", "awaiting_deposit_proof", "awaiting_whatsapp_confirmation", "confirmado", "chegou"].includes(item.status)
     && appointmentDateTime(item)?.getTime() >= now.getTime())
     .sort((a, b) => appointmentDateTime(a).getTime() - appointmentDateTime(b).getTime() || Number(a.id) - Number(b.id));
 }

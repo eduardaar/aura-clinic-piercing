@@ -1,3 +1,4 @@
+import { CompositionError, deductJewelryCompositionSale } from "./jewelryComposition.js";
 // Serviços de vendas de produtos (balcão e catálogo).
 import { normalizeSalesOrderItems, variantStatus, localTimestamp } from "./utils.js";
 import { upsertClient } from "./appointments.js";
@@ -141,8 +142,16 @@ export async function assertStockForSoldItems(db, items = []) {
 // precisa aparecer, não ser silenciada com um `Math.max(0, ...)`.
 export async function deductSoldProductStock(db, item, orderId) {
   if (item.item_type !== "produto" || !item.product_id) return;
-  const inventoryItem = await db.get("SELECT track_stock FROM jewelry_inventory WHERE id = ?", [item.product_id]);
+  const inventoryItem = await db.get("SELECT track_stock,composition_kind FROM jewelry_inventory WHERE id = ?", [item.product_id]);
   if (!inventoryItem?.track_stock) return;
+  if (inventoryItem.composition_kind !== "unit") {
+    try {
+      return await deductJewelryCompositionSale(db, inventoryItem, item, orderId);
+    } catch (error) {
+      if (error instanceof CompositionError) throw new SalesOrderValidationError(error.message, error.status);
+      throw error;
+    }
+  }
   const quantity = Number(item.quantity || 1);
   let variantId = item.product_variant_id;
   if (!variantId) {

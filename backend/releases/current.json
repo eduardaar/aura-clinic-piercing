@@ -1,13 +1,27 @@
 {
-  "id": "2026-12-01-perfil-tatuador",
+  "id": "2026-12-03-agenda-joias-e-anamnese",
   "announcements": [
     {
-      "slug": "perfil-tatuador",
-      "title": "Perfil Tatuador",
-      "summary": "Agenda, clientes, projetos e recebimentos em uma área própria para tatuadores.",
+      "slug": "agendamento-whatsapp",
+      "title": "Agendamento online com confirmação pelo WhatsApp",
+      "summary": "Convites individuais de 24 horas e confirmação pela equipe.",
       "category": "Atendimento",
-      "content": "A administradora pode cadastrar um profissional na categoria Tatuador e vincular sua conta em Usuários e permissões. No próprio painel, o tatuador organiza horários, agrupa sessões por projeto e acompanha sinais, pagamentos e saldos de seus atendimentos. A ficha de anamnese de tatuagem pode ser preparada por sessão enquanto aguarda o modelo da clínica."
+      "content": "A equipe pode gerar, na Agenda, um convite individual de uso único. O cliente escolhe horários com pelo menos 24 horas de antecedência e abre uma conversa com o profissional escolhido. Após receber a mensagem, a equipe confirma a reserva no painel."
+    },
+    {
+      "slug": "busca-e-composicao-de-joias",
+      "title": "Busca de joias por variação e estoque por componentes",
+      "summary": "Encontre a joia pelo nome, pelas medidas ou pelo SKU e monte peças a partir de componentes.",
+      "category": "Estoque",
+      "content": "Em Vendas e na Agenda, os filtros combinam atributos da mesma variação e mostram a foto, o valor e o saldo correspondentes. No Estoque, a equipe pode cadastrar composições, controlar peças montadas e consultar os movimentos dos componentes usados."
+    },
+    {
+      "slug": "anamnese-digital-tatuagem",
+      "title": "Ficha digital de anamnese para tatuagem",
+      "summary": "Preencha e consulte a ficha no atendimento de tatuagem.",
+      "category": "Atendimento",
+      "content": "A área de Tatuagem tem uma ficha de anamnese vinculada à sessão. Os dados preenchidos, os consentimentos e o histórico das versões ficam disponíveis para a equipe autorizada."
     }
   ],
-  "source_digest": "74a350372a09e0017a6ec805780a4dbd333793fd843117b8192d41e1cff97d99"
+  "source_digest": "6f7fcab6cccf20198a17f71be25ad557853b09b09feecbfc34a72f8429e7b2e8"
 }

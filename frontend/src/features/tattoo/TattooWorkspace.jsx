@@ -8,6 +8,7 @@ import { formatDate } from "../../lib/utils";
 import { DailyAgenda, GoogleLikeCalendar } from "../agenda/Agenda";
 import { currency, statusClass } from "../shared/helpers";
 import { BlockDialog, ClientDialog, HoursDialog, SessionActionDialog, SessionDialog } from "./TattooDialogs";
+import { TattooAnamnesis } from "./TattooAnamnesis";
 import "./tattoo.css";
 
 const CLOSED = new Set(["atendido", "cancelado", "nao_compareceu"]);
@@ -159,9 +160,6 @@ function TattooPanels({ professional }) {
   const finance = useFetch(
     tab === "financeiro" && from && to ? path("/finance", { from, to, offset: String(offset) }) : null,
   );
-  const anamnesis = useFetch(
-    dialog?.type === "anamnesis" && selected ? path(`/sessions/${selected.id}/anamnesis`) : null,
-  );
   const nextCalendar = buildCalendar(agenda.data?.items || [], mode, date);
 
   function refresh() {
@@ -192,7 +190,6 @@ function TattooPanels({ professional }) {
     try {
       await request(resource, method);
       refresh();
-      if (dialog?.type === "anamnesis") await anamnesis.refresh();
     } catch (failure) {
       setError(failure.message || "Não foi possível salvar.");
     } finally {
@@ -405,6 +402,14 @@ function TattooPanels({ professional }) {
                     .join(" · ")}
                 </p>
                 {clientProfile.notes && <p className="tattoo-notes">{clientProfile.notes}</p>}
+                {!professional && (
+                  <section className="stack">
+                    <h2>Anamnese</h2>
+                    <Button variant="secondary" onClick={() => setDialog({ type: "anamnesis", clientId: clientProfile.id })}>
+                      Consultar fichas
+                    </Button>
+                  </section>
+                )}
                 <h2>Projetos e sessões</h2>
                 {client.data.projects.length ? (
                   client.data.projects.map((project) => (
@@ -561,9 +566,10 @@ function TattooPanels({ professional }) {
               {selected.status === "atendido" && Number(selected.remaining_value) > 0 && (
                 <Button onClick={() => setDialog({ type: "payments" })}>Registrar recebimento</Button>
               )}
-              <Button variant="secondary" onClick={() => setDialog({ type: "anamnesis" })}>
+              {!professional && <Button variant="secondary" onClick={() =>
+                setDialog({ type: "anamnesis", clientId: selected.client_id, appointmentId: selected.id })}>
                 Anamnese
-              </Button>
+              </Button>}
             </div>
           </div>
         </Modal>
@@ -615,34 +621,10 @@ function TattooPanels({ professional }) {
           onSaved={saveDialog}
         />
       )}
-      {dialog?.type === "anamnesis" && selected && (
-        <Modal
-          open
-          title="Anamnese da sessão"
-          confirmClose={false}
-          onClose={() => {
-            setError("");
-            setDialog(null);
-          }}
-        >
-          <div className="stack">
-            <ResultState query={anamnesis} />
-            {anamnesis.data?.template_available === false && (
-              <p>O modelo de anamnese de tatuagem ainda aguarda configuração.</p>
-            )}
-            {anamnesis.data?.exists === true && <p role="status">Ficha reservada para esta sessão.</p>}
-            {anamnesis.data?.exists === false && (
-              <Button disabled={busy} onClick={() => quickAction(`/sessions/${selected.id}/anamnesis`, "POST")}>
-                Preparar ficha desta sessão
-              </Button>
-            )}
-            {error && (
-              <p className="form-error" role="alert">
-                {error}
-              </p>
-            )}
-          </div>
-        </Modal>
+      {dialog?.type === "anamnesis" && (
+        <TattooAnamnesis clientId={dialog.clientId} appointmentId={dialog.appointmentId}
+          request={request} getPdf={(resource) => apiFetch(path(resource))}
+          onClose={() => setDialog(null)} />
       )}
       {dialog?.type !== "anamnesis" && error && (
         <p className="form-error" role="alert">

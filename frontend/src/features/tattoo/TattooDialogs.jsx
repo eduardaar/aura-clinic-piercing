@@ -3,6 +3,7 @@ import { Modal } from "../../components/common/Crud";
 import { Button, Checkbox, Input, Select, Textarea } from "../../components/common/Ui";
 import { formatDate } from "../../lib/utils";
 import { currency } from "../shared/helpers";
+import { cpfMask } from "./TattooAnamnesis";
 
 export const paymentOptions = ["Pix", "Dinheiro", "Cartão de débito", "Cartão de crédito", "Transferência"];
 
@@ -70,6 +71,7 @@ function TattooModal({ title, onClose, onSave, children, submitLabel = "Salvar" 
 export function ClientDialog({ client, request, onClose, onSaved }) {
   const [form, setForm] = useState({
     phone: client?.whatsapp || "",
+    cpf: "",
     full_name: "",
     email: "",
     birth_date: "",
@@ -85,7 +87,7 @@ export function ClientDialog({ client, request, onClose, onSaved }) {
     setLooking(true);
     setError("");
     try {
-      const result = await request("/clients/lookup", "POST", { phone: form.phone });
+      const result = await request("/clients/lookup", "POST", { phone: form.phone, cpf: form.cpf });
       setMatch(result.client);
       setChecked(true);
     } catch (failure) {
@@ -101,7 +103,7 @@ export function ClientDialog({ client, request, onClose, onSaved }) {
       onClose={onClose}
       onSave={async () => {
         if (!client && !checked) {
-          throw new Error("Busque o telefone antes de salvar.");
+          throw new Error("Busque pelo CPF ou telefone antes de salvar.");
         }
         const result = client
           ? await request(`/clients/${client.id}`, "PATCH", { notes: form.notes })
@@ -116,7 +118,6 @@ export function ClientDialog({ client, request, onClose, onSaved }) {
               label="Telefone com DDD"
               type="tel"
               value={form.phone}
-              required
               disabled={looking}
               onChange={(value) => {
                 set("phone", value);
@@ -124,8 +125,13 @@ export function ClientDialog({ client, request, onClose, onSaved }) {
                 setMatch(null);
               }}
             />
-            <Button type="button" variant="secondary" disabled={looking || !form.phone} onClick={lookup}>
-              {looking ? "Buscando…" : "Buscar telefone"}
+            <Input label="CPF" inputMode="numeric" value={form.cpf} disabled={looking} onChange={(value) => {
+              set("cpf", cpfMask(value));
+              setChecked(false);
+              setMatch(null);
+            }} />
+            <Button type="button" variant="secondary" disabled={looking || (!form.phone && !form.cpf)} onClick={lookup}>
+              {looking ? "Buscando…" : "Buscar cliente"}
             </Button>
           </div>
           {error && (

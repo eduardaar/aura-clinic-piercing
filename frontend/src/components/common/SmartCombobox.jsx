@@ -1,7 +1,7 @@
 import { createPortal } from "react-dom";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronDown, LoaderCircle, Search, X } from "lucide-react";
-import { normalizeSearch, smartSearchMatches } from "../../lib/smartSearch";
+import { indexJewelry, jewelryFilters, matchJewelry, stockVariants } from "../../lib/jewelrySearch";
 import { API_ORIGIN } from "../../lib/api";
 import { useModal } from "./Crud";
 import { Select } from "./Ui";
@@ -12,63 +12,41 @@ const MAX_RESULTS = 200;
 const MOBILE_SHEET_MAX_WIDTH = 640;
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 
-const skuKey = (value) =>
-  String(value || "")
-    .trim()
-    .toLocaleUpperCase();
-const variantsOf = (item) =>
-  (Array.isArray(item.variants) ? item.variants : []).filter((variant) => Number(variant.is_active ?? 1) === 1);
-const filterFields = [
-  ["category", "Categoria"],
-  ["material", "Material"],
-  ["color", "Cor"],
-];
+function safeImageUrl(value) {
+  const url = String(value || "").trim();
+  if (/^https?:\/\//i.test(url)) return url;
+  const match = /^(?:\/?api)?\/?uploads\/([^/?#][^?#]*)$/.exec(url);
+  return match ? `${API_ORIGIN}/uploads/${match[1]}` : "";
+}
 
-function searchOptions(options, query) {
-  const wantedSku = skuKey(query);
-  if (!wantedSku) return options;
-  const exact = options.filter(
-    (item) => skuKey(item.sku) === wantedSku || variantsOf(item).some((variant) => skuKey(variant.sku) === wantedSku),
-  );
-  if (exact.length) return exact;
-  // Codes and measurements must never use typo tolerance: LAB-002 != LAB-001.
-  if (/\d/.test(query)) {
-    const terms = normalizeSearch(query).split(" ").filter(Boolean);
-    return options.filter((item) => {
-      const words = normalizeSearch(optionText(item)).split(" ");
-      return terms.every((term) => words.some((word) => word.startsWith(term)));
-    });
-  }
-  return options.filter(
-    (item) =>
-      [item.sku, ...variantsOf(item).map((variant) => variant.sku)].some((sku) => skuKey(sku).includes(wantedSku)) ||
-      smartSearchMatches(optionText(item, false), query),
+function imagesFor(item, variant) {
+  const gallery = (images) => (Array.isArray(images) ? images : []).flatMap((image) => [image.image_url, image.fallback_image_url]);
+  const usesProductPhoto = !variant || stockVariants(item).length <= 1;
+  const variantPhoto = variant && !Array.isArray(variant.images) ? variant.image_url || variant.photo_url : variant?.variant_image_url;
+  return [...new Set([
+    ...gallery(variant?.images), variantPhoto,
+    ...(usesProductPhoto ? [item.primary_image_url, item.photo_url, item.image_url, ...gallery(item.images)] : []),
+  ].map(safeImageUrl).filter(Boolean))];
+}
+
+function JewelryThumbnail({ item, variant, label }) {
+  const [failed, setFailed] = useState([]);
+  const picture = imagesFor(item, variant).find((url) => !failed.includes(url));
+  return (
+    <span className="smart-combobox-thumb">
+      {picture ? <img src={picture} alt={label} loading="lazy" decoding="async"
+        onError={() => setFailed((urls) => [...urls, picture])} />
+        : <span aria-label="Sem foto" role="img">◇</span>}
+    </span>
   );
 }
 
-function optionText(item, includeSku = true) {
-  return [item.name, item.variation_name, item.category, item.subcategory,
-    includeSku ? item.sku : "", item.material, item.color,
-    item.stone, item.stone_color, item.size, item.top_size_mm, item.thickness, item.stem_length, item.length,
-    item.length_mm, item.diameter, item.thread_type, item.sale_value, item.sale_price_cents, item.status,
-    ...variantsOf(item).flatMap((variant) => [
-      includeSku ? variant.sku : "", variant.variation_name,
-      variant.material, variant.color, variant.stone_color, variant.size, variant.top_size_mm, variant.thickness,
-      variant.length, variant.length_mm, variant.diameter, variant.thread_type, variant.sale_value, variant.status]),
-  ]
-    .filter((value) => value !== undefined && value !== null && value !== "").join(" ");
-}
-
-function imageUrl(item) {
-  const value = item.photo_url || item.image_url || item.primary_image_url || "";
-  return value.startsWith("/uploads/") ? `${API_ORIGIN}${value}` : value;
-}
-
-function stock(item) {
+function stock(item, includeAssembly = false) {
+  const assembled = (row) => includeAssembly ? Number(row.available_to_assemble || 0) : 0;
   if (Array.isArray(item.variants) && item.variants.length) {
-    return item.variants.reduce((total, variant) => total + Math.max(0, Number(variant.quantity || 0)), 0);
+    return item.variants.reduce((total, variant) => total + Math.max(0, Number(variant.quantity || 0)) + assembled(variant), 0);
   }
-  return Math.max(0, Number(item.quantity ?? item.inventory_quantity ?? 0));
+  return Math.max(0, Number(item.quantity ?? item.inventory_quantity ?? 0)) + assembled(item);
 }
 
 function price(item) {
@@ -93,19 +71,24 @@ function defaultMeta(item) {
   return [item.category, item.material, item.color].filter(Boolean).join(" • ");
 }
 
-function stockStatus(item) {
-  const quantity = stock(item);
+function stockStatus(item, includeAssembly = false) {
+  const quantity = stock(item, includeAssembly);
+  if (includeAssembly && quantity > stock(item)) {
+    const ready = stock(item);
+    return { label: ready ? "Disponível" : "Sob montagem", tone: "stock-ok", text: `${ready} montada(s) · ${quantity - ready} para montar` };
+  }
   const threshold = Number(item.low_stock_threshold || item.low_stock_limit || 3);
   if (quantity <= 0) return { label: "Esgotado", tone: "stock-out", text: "Esgotado · 0 unidades" };
   if (quantity <= threshold) return { label: "Baixo estoque", tone: "stock-low", text: `Baixo estoque · ${quantity} ${quantity === 1 ? "unidade" : "unidades"}` };
   return { label: "Disponível", tone: "stock-ok", text: `Disponível · ${quantity} ${quantity === 1 ? "unidade" : "unidades"}` };
 }
 
-/** @param {{ label?: React.ReactNode, value?: any, onChange?: (value: any) => any, onSelect?: (item: any, variant?: any) => any, options?: any[], placeholder?: string, emptyLabel?: string, required?: boolean, loading?: boolean, getLabel?: (item: any) => any, getMeta?: (item: any) => any, isDisabled?: (item: any) => boolean }} props */
-export function SmartCombobox({ label, value, onChange, onSelect, options = [], placeholder = "Buscar joia, SKU ou medida", emptyLabel = "Nenhuma joia encontrada", required = false, loading = false, getLabel = (item) => item.name, getMeta, isDisabled = (item) => stock(item) <= 0 }) {
+/** @param {{ label?: React.ReactNode, value?: any, selectedVariantId?: any, onChange?: (value: any) => any, onSelect?: (item: any, variant?: any) => any, onQueryChange?: (query: string) => void, options?: any[], placeholder?: string, emptyLabel?: string, required?: boolean, loading?: boolean, includeAssembly?: boolean, showVariants?: boolean, allowUnavailable?: boolean, getLabel?: (item: any) => any, getMeta?: (item: any) => any, isDisabled?: (item: any) => boolean }} props */
+export function SmartCombobox({ label, value, selectedVariantId, onChange, onSelect, onQueryChange, options = [], placeholder = "Buscar joia, SKU ou medida", emptyLabel = "Nenhuma joia encontrada", required = false, loading = false, includeAssembly = false, showVariants = false, allowUnavailable = false, getLabel = (item) => item.name, getMeta, isDisabled = (item) => stock(item) <= 0 }) {
   const id = useId();
   const root = useRef(null);
   const list = useRef(null);
+  const [filterPortal, setFilterPortal] = useState(null);
   const sheetInput = useRef(null);
   const triggerInput = useRef(null);
   // Esc devolve o foco ao campo sem reabrir a lista no onFocus.
@@ -121,9 +104,12 @@ export function SmartCombobox({ label, value, onChange, onSelect, options = [], 
   const [active, setActive] = useState(0);
   const [visible, setVisible] = useState(PAGE_SIZE);
   const [popupStyle, setPopupStyle] = useState({});
-  const [filters, setFilters] = useState({ category: "", material: "", color: "", stock: "" });
+  const [filters, setFilters] = useState(/** @type {Record<string, string>} */ ({}));
+  const [advanced, setAdvanced] = useState(false);
+  const bindList = useCallback((node) => { list.current = node; setFilterPortal(node); }, []);
 
   useEffect(() => { if (!open) setQuery(selectedLabel); }, [open, selectedLabel]);
+  useEffect(() => { onQueryChange?.(open ? query : ""); }, [onQueryChange, open, query]);
   // Cada termo novo recomeça a paginação e o destaque do topo da lista.
   // biome-ignore lint/correctness/useExhaustiveDependencies: query/filter changes intentionally reset pagination and keyboard focus.
   useEffect(() => { setVisible(PAGE_SIZE); setActive(0); }, [query, filters]);
@@ -188,38 +174,28 @@ export function SmartCombobox({ label, value, onChange, onSelect, options = [], 
     };
   }, [open]);
 
+  const index = useMemo(() => indexJewelry(options), [options]);
+  const filterValues = useMemo(() => Object.fromEntries(jewelryFilters.map(([key]) => [
+    key, [...new Set(index.map((row) => row.criteria[key]).filter(Boolean))].sort((a,b) => a.localeCompare(b, "pt-BR", { numeric: true })),
+  ])), [index]);
   const matches = useMemo(() =>
-      searchOptions(options, query)
-        .filter((item) => {
-          const exactVariant = variantsOf(item).find((variant) => skuKey(variant.sku) === skuKey(query));
-          const quantity = exactVariant ? Number(exactVariant.quantity || 0) : stock(item);
-          if (filters.stock === "available" && quantity <= 0) return false;
-          if (filters.stock === "out" && quantity > 0) return false;
-          const candidates = exactVariant ? [exactVariant] : variantsOf(item);
-          return (candidates.length ? candidates : [item]).some((variant) =>
-            filterFields.every(([key]) => !filters[key] || String(variant[key] || item[key] || "") === filters[key]),
-          );
-        }).slice(0, MAX_RESULTS), [options, query, filters]);
+    matchJewelry(index, query, filters, (row) => stock(row.variant || row.item, includeAssembly) > 0, showVariants, MAX_RESULTS),
+    [index, query, filters, includeAssembly, showVariants],
+  );
+  const visibleFilters = advanced ? jewelryFilters : jewelryFilters.slice(0, 3);
   const filtered = matches.slice(0, visible);
 
-  function optionDisabled(item) {
-    const exactVariant = variantsOf(item).find((variant) => skuKey(variant.sku) === skuKey(query));
-    return isDisabled(item) || Boolean(exactVariant && Number(exactVariant.quantity || 0) <= 0);
+  function optionDisabled(row) {
+    return row.item.status === "arquivado" || isDisabled(row.item) || Boolean(row.variant && !allowUnavailable && stock(row.variant, includeAssembly) <= 0);
   }
 
-  function select(item, close = true) {
-    if (optionDisabled(item)) return;
-    onChange(String(item.id));
-    const exactVariant = variantsOf(item).find((variant) => skuKey(variant.sku) === skuKey(query));
-    const filteredVariant = variantsOf(item).find(
-      (variant) =>
-        Number(variant.quantity) > 0 &&
-        filterFields.every(([key]) => !filters[key] || String(variant[key] || item[key] || "") === filters[key]),
-    );
-    if (exactVariant || filteredVariant) onSelect?.(item, exactVariant || filteredVariant);
-    else onSelect?.(item);
-    setQuery(getLabel(item));
-    if (close) setOpen(false);
+  function select(row) {
+    if (optionDisabled(row)) return;
+    onChange?.(String(row.item.id));
+    if (row.variant) onSelect?.(row.item, row.variant);
+    else onSelect?.(row.item);
+    setQuery(getLabel(row.item));
+    setOpen(false);
   }
 
   // Só impede o campo de perder o foco no clique do mouse. Não cancela o
@@ -256,17 +232,17 @@ export function SmartCombobox({ label, value, onChange, onSelect, options = [], 
       <label htmlFor={id} className="smart-combobox-label">{label}</label>
       <span className="smart-combobox-input" aria-busy={loading}>
         <Search size={16} className="smart-combobox-search-icon" />
-        <input ref={triggerInput} id={id} role="combobox" aria-expanded={open} aria-controls={`${id}-list`} aria-autocomplete="list" aria-activedescendant={open && filtered[active] ? `${id}-option-${filtered[active].id}` : undefined} required={required} value={query} placeholder={placeholder} onFocus={() => { if (!keepClosedOnFocus.current) setOpen(true); }} onChange={(event) => { setQuery(event.target.value); setOpen(true); }} onKeyDown={keyDown} />
+        <input ref={triggerInput} id={id} role="combobox" aria-expanded={open} aria-controls={`${id}-list`} aria-autocomplete="list" aria-activedescendant={open && filtered[active] ? `${id}-option-${filtered[active].key}` : undefined} required={required} value={query} placeholder={placeholder} onFocus={() => { if (!keepClosedOnFocus.current) setOpen(true); }} onChange={(event) => { setQuery(event.target.value); setOpen(true); }} onKeyDown={keyDown} />
         {loading ? (
           <LoaderCircle className="smart-combobox-spinner" size={16} aria-label="Carregando" />
         ) : value || query ? (
-          <button type="button" aria-label="Limpar seleção" onClick={() => { onChange(""); setQuery(""); setOpen(true); }}><X size={15} /></button>
+          <button type="button" aria-label="Limpar seleção" onClick={() => { onChange?.(""); setQuery(""); setOpen(true); }}><X size={15} /></button>
         ) : (
           <button type="button" aria-label="Abrir lista" tabIndex={-1} className="smart-combobox-chevron-button" onClick={() => setOpen(true)}><ChevronDown size={15} /></button>
         )}
       </span>
       {open && portalTarget && createPortal(
-        <div className="smart-combobox-list" style={popupStyle} ref={list} data-modal-floating="">
+        <div className="smart-combobox-list" style={popupStyle} ref={bindList} data-modal-floating="">
           <div className="smart-combobox-mobile-head">
             <div className="smart-combobox-mobile-title"><strong>{label}</strong><button type="button" aria-label="Fechar" onClick={() => setOpen(false)}><X size={20} /></button></div>
             <span className="smart-combobox-mobile-search">
@@ -275,23 +251,16 @@ export function SmartCombobox({ label, value, onChange, onSelect, options = [], 
             </span>
             </div>
             <div className="smart-combobox-filters" aria-label="Filtros de joias">
-              {filterFields.map(([key, title]) => (
+              {visibleFilters.map(([key, title]) => (
                 <Select
                   key={key}
                   label={title}
-                  portalContainer={list.current}
-                  value={filters[key]}
+                  portalContainer={filterPortal}
+                  value={filters[key] || ""}
                   onChange={(value) => setFilters((current) => ({ ...current, [key]: value }))}
                 >
                   <option value="">Todas</option>
-                  {[
-                    ...new Set(
-                      options
-                        .flatMap((item) => [item[key], ...variantsOf(item).map((variant) => variant[key])])
-                        .filter(Boolean),
-                    ),
-                  ]
-                    .sort((a, b) => String(a).localeCompare(String(b), "pt-BR"))
+                  {filterValues[key]
                     .map((value) => (
                       <option key={value} value={value}>
                         {value}
@@ -301,16 +270,19 @@ export function SmartCombobox({ label, value, onChange, onSelect, options = [], 
               ))}
               <Select
                 label="Estoque"
-                portalContainer={list.current}
-                value={filters.stock}
+                portalContainer={filterPortal}
+                value={filters.stock || ""}
                 onChange={(value) => setFilters((current) => ({ ...current, stock: value }))}
               >
                 <option value="">Todos</option>
                 <option value="available">Com estoque</option>
                 <option value="out">Esgotado</option>
               </Select>
+              <button type="button" aria-expanded={advanced} onClick={() => setAdvanced((current) => !current)}>
+                {advanced ? "Menos filtros" : "Mais filtros"}
+              </button>
               {Object.values(filters).some(Boolean) && (
-                <button type="button" onClick={() => setFilters({ category: "", material: "", color: "", stock: "" })}>
+                <button type="button" onClick={() => setFilters({})}>
                   Limpar filtros
                 </button>
               )}
@@ -325,32 +297,35 @@ export function SmartCombobox({ label, value, onChange, onSelect, options = [], 
               {loading ? (
                 <p className="smart-combobox-empty"><LoaderCircle className="smart-combobox-spinner" size={18} /> Buscando joias…</p>
               ) : filtered.length ? (
-                filtered.map((item, index) => {
-            const disabled = optionDisabled(item);
-            const meta = getMeta?.(item) || defaultMeta(item);
-            const quantity = stock(item);
-            const status = stockStatus(item);
-            const displayMeta = [meta, compactMeasure(item)].filter(Boolean).join(" • ");
-            const labelText = getLabel(item) || "Joia sem nome";
-            const picture = imageUrl(item);
-            return (
-                    <button id={`${id}-option-${item.id}`} type="button" role="option" aria-selected={String(item.id) === String(value)} aria-disabled={disabled} disabled={disabled} className={index === active ? "active" : ""} key={item.id} onMouseEnter={() => setActive(index)} onMouseDown={keepFocusOnPress} onClick={(event) => selectOnClick(event, item)}>
-              <span className="smart-combobox-thumb">{picture ? <img src={picture} alt={labelText} /> : <span aria-hidden="true">◇</span>}</span>
-              <span className="smart-combobox-copy">
-                <strong>{labelText}</strong>
-                {displayMeta && <small>{displayMeta}</small>}
-                <small className="smart-combobox-sku">SKU: {item.sku || "não informado"}
-                          {variantsOf(item).some((variant) => skuKey(variant.sku) === skuKey(query)) &&
-                            ` · Variação: ${query.trim()}`}</small>
-              </span>
-              <span className="smart-combobox-values">
-                <strong>{price(item)}</strong>
-                <small className="smart-combobox-stock-meta">Estoque: {quantity} {quantity === 1 ? "unidade" : "unidades"}</small>
-                <span className={`smart-combobox-stock ${status.tone}`}>{status.text}</span>
-              </span>
-            </button>
+                filtered.map((row, index) => {
+                  const { item, variant } = row;
+                  const disabled = optionDisabled(row);
+                  const status = stockStatus(variant || item, includeAssembly);
+                  const quantity = stock(variant || item);
+                  const meta = variant ? defaultMeta({ ...item, ...variant }) : getMeta?.(item) || defaultMeta(item);
+                  const displayMeta = [meta, compactMeasure(variant || item)].filter(Boolean).join(" • ");
+                  const labelText = getLabel(item) || "Joia sem nome";
+                  return (
+                    <button id={`${id}-option-${row.key}`} type="button" role="option"
+                      aria-selected={String(item.id) === String(value) && (!showVariants || !variant || String(variant.id) === String(selectedVariantId))} disabled={disabled}
+                      className={index === active ? "active" : ""} key={row.key}
+                      onMouseEnter={() => setActive(index)} onMouseDown={keepFocusOnPress}
+                      onClick={(event) => selectOnClick(event, row)}>
+                      <JewelryThumbnail item={item} variant={variant} label={labelText} />
+                      <span className="smart-combobox-copy">
+                        <strong>{labelText}</strong>
+                        {variant && <small>{variant.variation_name || variant.sku}</small>}
+                        {displayMeta && <small>{displayMeta}</small>}
+                        <small className="smart-combobox-sku">SKU: {variant?.sku || item.sku || "não informado"}</small>
+                      </span>
+                      <span className="smart-combobox-values">
+                        <strong>{price(variant || item)}</strong>
+                        <small className="smart-combobox-stock-meta">Estoque: {quantity} {quantity === 1 ? "unidade" : "unidades"}</small>
+                        <span className={`smart-combobox-stock ${status.tone}`}>{status.text}</span>
+                      </span>
+                    </button>
                   );
-          })
+                })
               ) : (
                 <p className="smart-combobox-empty">{emptyLabel}</p>
               )}

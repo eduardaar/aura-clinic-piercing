@@ -173,13 +173,15 @@ describe("campos públicos com documentos e cupons", () => {
     expect(coupon).toHaveValue("");
   });
   it("agendamento e documento do responsável permitem editar o meio e apagar todo o documento", async () => {
-    publicApiFetch.mockResolvedValue({ ok: true, json: async () => ({ slots: [{ time: "10:00" }], dates: ["2026-10-09"] }) });
-    window.history.replaceState({}, "", "/agendar?t=clinica-a&service_id=1&professional_id=1&appointment_date=2026-10-09&appointment_time=10:00");
+    const scheduled = new Date(Date.now() + 3 * 86_400_000);
+    const scheduledDate = scheduled.toISOString().slice(0, 10);
+    publicApiFetch.mockResolvedValue({ ok: true, json: async () => ({ slots: [{ time: "10:00" }], dates: [scheduledDate] }) });
+    window.history.replaceState({}, "", `/agendar?t=clinica-a&service_id=1&professional_id=1&appointment_date=${scheduledDate}&appointment_time=10:00`);
     catalog.data.services = [{ id: 1, name: "Perfuração", requires_guardian: true, base_price: 100 }];
     catalog.data.professionals = [{ id: 1, name: "Profissional", service_ids: [1] }];
     render(<PublicBooking />);
     await verifyPublicDocumentEditing(screen.getByLabelText("CPF (opcional)"));
-    fireEvent.change(screen.getByLabelText("Data de nascimento"), { target: { value: "2015-01-01" } });
+    fireEvent.change(screen.getByLabelText("Data de nascimento"), { target: { value: `${scheduled.getUTCFullYear() - 12}-01-01` } });
     await verifyPublicDocumentEditing(screen.getByLabelText("Documento do responsável"));
   });
 });

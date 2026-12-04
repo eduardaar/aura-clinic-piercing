@@ -1,5 +1,5 @@
 import { limitOffset } from "./pagination.js";
-import { localDate } from "./utils.js";
+import { localDate, localTimestamp } from "./utils.js";
 import { financialOriginJoins, FINANCIAL_ORIGIN_COLUMNS } from "./financialOrigins.js";
 import { parseMoneyInputCents } from "./finance.js";
 
@@ -40,7 +40,7 @@ export function normalizeEntry(body = {}, current = {}) {
     fee_policy: body.fee_policy || "",
     quoted_charged_amount: body.quoted_charged_amount,
     card_installments: body.card_installments || 1,
-    paid_at: computedStatus === "paid" || computedStatus === "partially_paid" ? (body.paid_at ?? current.paid_at ?? new Date().toISOString()) : null,
+    paid_at: computedStatus === "paid" || computedStatus === "partially_paid" ? (body.paid_at ?? current.paid_at ?? localTimestamp()) : null,
     cost_center_id: optionalEntryValue(body, current, "cost_center_id"),
     supplier_id: optionalEntryValue(body, current, "supplier_id"),
     attachment_url: body.attachment_url ?? current.attachment_url ?? "",

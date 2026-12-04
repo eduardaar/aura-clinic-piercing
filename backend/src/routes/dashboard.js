@@ -50,7 +50,7 @@ function buildAppointmentAlerts(appointments, now = new Date()) {
       seen.add(key);
       alerts.push({ ...base, id: key, type, title, priority, minutes_until: diffMinutes });
     };
-    if (item.source === "public_booking" && ["pendente", "awaiting_deposit_proof"].includes(item.status)) add("public-pending", "Solicitação pública aguardando sinal", "high");
+    if (item.source === "public_booking" && ["pendente", "awaiting_deposit_proof", "awaiting_whatsapp_confirmation"].includes(item.status)) add("public-pending", item.status === "awaiting_whatsapp_confirmation" ? "Agendamento aguardando confirmação pelo WhatsApp" : "Solicitação pública aguardando sinal", "high");
     if (Number(item.deposit_value || 0) > 0 && Number(item.remaining_value || 0) >= Number(item.total_value || 0)) add("deposit-pending", "Sinal pendente", "medium");
     if (diffMinutes < 0 && !["cancelado", "recusado", "atendido"].includes(item.status)) add("late", "Agendamento atrasado", "high");
     if (diffMinutes >= 0 && diffMinutes <= 120 && !["cancelado", "recusado", "atendido"].includes(item.status)) add("next-2h", "Agendamento em ate 2 horas", "high");
@@ -69,13 +69,13 @@ router.get("/api/dashboard", withDb(async (_req, res, db) => {
   const stats = await db.get(`
     SELECT
       SUM(CASE WHEN appointment_date = ? AND status NOT IN ('cancelado', 'recusado', 'remarcado', 'nao_compareceu') THEN 1 ELSE 0 END) AS today_count,
-      SUM(CASE WHEN status IN ('pendente', 'awaiting_deposit_proof') THEN 1 ELSE 0 END) AS pending_count,
+      SUM(CASE WHEN status IN ('pendente', 'awaiting_deposit_proof','awaiting_whatsapp_confirmation') THEN 1 ELSE 0 END) AS pending_count,
       SUM(CASE WHEN status = 'confirmado' THEN 1 ELSE 0 END) AS confirmed_count,
       SUM(CASE WHEN appointment_date LIKE ? AND status NOT IN ('cancelado', 'recusado', 'remarcado', 'nao_compareceu') THEN total_value ELSE 0 END) AS month_forecast,
       -- Saldo ainda a receber da agenda do mês: o restante dos agendamentos
       -- que não foram finalizados nem cancelados. Atendimento finalizado vira
       -- título em "A receber" e não entra aqui (seria contado duas vezes).
-      SUM(CASE WHEN appointment_date LIKE ? AND status IN ('pendente', 'awaiting_deposit_proof', 'confirmado', 'chegou', 'em_atendimento') THEN remaining_value ELSE 0 END) AS month_pending
+      SUM(CASE WHEN appointment_date LIKE ? AND status IN ('pendente', 'awaiting_deposit_proof','awaiting_whatsapp_confirmation', 'confirmado', 'chegou', 'em_atendimento') THEN remaining_value ELSE 0 END) AS month_pending
     FROM appointments
   `, [today, `${month}%`, `${month}%`]);
   // Faturamento do dia: todos os tipos de pagamento RECEBIDOS (pago ou
@@ -150,7 +150,7 @@ router.get("/api/dashboard", withDb(async (_req, res, db) => {
   `, [today.slice(5, 7)]);
   const activeAppointments = await listAppointments(
     db,
-    "WHERE a.appointment_date >= ? AND a.status IN ('pendente', 'awaiting_deposit_proof', 'confirmado', 'chegou', 'em_atendimento')",
+    "WHERE a.appointment_date >= ? AND a.status IN ('pendente', 'awaiting_deposit_proof','awaiting_whatsapp_confirmation', 'confirmado', 'chegou', 'em_atendimento')",
     [today]
   );
   const now = new Date();

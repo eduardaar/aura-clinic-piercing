@@ -1,3 +1,4 @@
+import { reverseJewelryCompositionSale } from "./jewelryComposition.js";
 import { localTimestamp, variantStatus } from "./utils.js";
 import { syncProductInventory } from "./inventory.js";
 import { proportionalReturnCents, salesItemDiscountCents, salesItemGrossCents } from "./discounts.js";
@@ -51,8 +52,9 @@ async function reducePendingReceivables(db, orderId, amount, reason) {
   return Number((amount - remaining).toFixed(2));
 }
 
-async function restoreReturnedStock(db, item, returnItemId, returnId) {
+async function restoreReturnedStock(db, item, returnItemId, returnId, orderId, userId) {
   if (!item.returnToStock || !item.product_id) return;
+  if (await reverseJewelryCompositionSale(db, orderId, item, returnId, returnItemId, userId)) return;
   const originalMovement = await db.get(`
     SELECT variant_id FROM stock_movements
      WHERE sales_order_item_id=? AND movement_type='Saida'
@@ -165,7 +167,7 @@ export async function createSalesReturn(db, orderId, body = {}, userId = null) {
         (sales_return_id, sales_order_item_id, quantity, unit_price, discount_value, net_value, return_to_stock, condition, notes)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`, [created.returnedId, item.id, item.quantity, item.unit_price,
         item.discountCents / 100, item.netCents / 100, item.returnToStock, item.condition, item.notes]);
-      await restoreReturnedStock(tx, item, inserted.returnedId, created.returnedId);
+      await restoreReturnedStock(tx, item, inserted.returnedId, created.returnedId, order.id, userId);
     }
     if (effectiveAction === "client_credit" && paidValue > 0) {
       await tx.run(`INSERT INTO client_credits (client_id, sales_return_id, amount, remaining_amount, reason, created_by_user_id)

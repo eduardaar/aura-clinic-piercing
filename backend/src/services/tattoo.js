@@ -5,6 +5,7 @@ import { FinancialRuleError, parseMoneyInputCents, recalculateAppointmentFinanci
 import { normalizeEntry } from "./financeLedger.js";
 import { syncEntrySettlement } from "./financeSettlement.js";
 import { recordPayableChange } from "./payablePayments.js";
+import { parseTaxId } from "./taxId.js";
 import { validBookingDate } from "./publicBookingAvailability.js";
 import { ensureServiceExecution } from "./serviceExecutions.js";
 import { addMinutesToTime, localDate, localTimestamp, timeToMinutes } from "./utils.js";
@@ -29,39 +30,66 @@ export function tattooPhone(value) {
   return data.whatsapp;
 }
 
-export async function lookupTattooClient(db, phone) {
+function clientIdentity(body = {}) {
+  const phone = body.phone ? tattooPhone(body.phone) : "";
+  const cpf = body.cpf ? parseTaxId(body.cpf) : null;
+  if (cpf && (!cpf.ok || cpf.type !== "CPF")) throw new FinancialRuleError("Informe um CPF válido.");
+  if (!phone && !cpf?.ok) throw new FinancialRuleError("Informe o CPF ou telefone do cliente.");
+  return { phone, cpf: cpf?.ok ? cpf.value : "" };
+}
+
+export async function lookupTattooClient(db, body) {
+  const { phone, cpf } = clientIdentity(body);
+  if (cpf) {
+    const byCpf = await db.get(
+      `SELECT id, full_name, phone, whatsapp FROM clients
+       WHERE deleted_at IS NULL AND anonymized_at IS NULL
+       AND (regexp_replace(COALESCE(cpf,''),'[^0-9]','','g')=?
+         OR regexp_replace(COALESCE(tax_id,''),'[^0-9]','','g')=?) ORDER BY id LIMIT 1`,
+      [cpf, cpf],
+    );
+    if (byCpf) return byCpf;
+  }
+  if (!phone) return null;
   const international = `55${phone}`;
-  return db.get(
-    `SELECT id, full_name, whatsapp FROM clients
+  const matched = await db.get(
+    `SELECT id, full_name, whatsapp, phone, cpf, tax_id FROM clients
       WHERE deleted_at IS NULL AND anonymized_at IS NULL
         AND (regexp_replace(whatsapp, '[^0-9]', '', 'g') IN (?, ?)
           OR regexp_replace(phone, '[^0-9]', '', 'g') IN (?, ?))
       ORDER BY id LIMIT 1`,
     [phone, international, phone, international],
   );
+  if (!matched) return null;
+  const document = parseTaxId(matched.cpf || matched.tax_id);
+  if (cpf && document.ok && document.value !== cpf)
+    throw new FinancialRuleError("O telefone informado pertence a um cadastro com outro CPF.", 409);
+  return { id: matched.id, full_name: matched.full_name, whatsapp: matched.whatsapp, phone: matched.phone };
 }
 
 export async function linkTattooClient(db, professionalId, body, req) {
-  const phone = tattooPhone(body.phone);
+  const { phone, cpf } = clientIdentity(body);
   return db.transaction(async (tx) => {
-    await tx.get("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", [`booking-client:${req.tenant.id}:${phone}`]);
-    let client = await lookupTattooClient(tx, phone);
+    if (phone) await tx.get("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", [`booking-client:${req.tenant.id}:${phone}`]);
+    if (cpf) await tx.get("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", [`tattoo-cpf:${req.tenant.id}:${cpf}`]);
+    let client = await lookupTattooClient(tx, body);
     if (!client) {
       const name = boundedText(body.full_name, "o nome", { required: true, limit: 180 });
-      const { data, errors, valid } = normalizeClientData({
+      const { data, errors } = normalizeClientData({
         full_name: name,
         whatsapp: phone,
         phone,
+        cpf,
         email: body.email,
         birth_date: body.birth_date,
       });
-      if (!valid) throw new FinancialRuleError(firstClientError(errors));
-      const result = await tx.get(
-        `INSERT INTO clients (full_name, whatsapp, phone, email, birth_date) VALUES (?, ?, ?, ?, ?)
-          RETURNING id, full_name, whatsapp`,
-        [data.full_name, data.whatsapp, data.phone, data.email, data.birth_date],
+      if (!phone) delete errors.whatsapp;
+      if (Object.keys(errors).length) throw new FinancialRuleError(firstClientError(errors));
+      client = await tx.get(
+        `INSERT INTO clients (full_name, whatsapp, phone, email, birth_date, cpf, tax_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id, full_name, whatsapp`,
+        [data.full_name, phone, data.phone, data.email, data.birth_date, cpf, cpf],
       );
-      client = result;
     }
     const linked = await tx.run(
       `INSERT INTO tattoo_clients (professional_id, client_id, notes) VALUES (?, ?, ?)

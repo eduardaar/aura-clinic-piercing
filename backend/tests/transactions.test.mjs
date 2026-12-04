@@ -735,10 +735,11 @@ test("duas confirmações simultâneas do mesmo sinal não duplicam o pagamento 
   assert.equal([a, b].filter((resposta) => resposta.json.idempotent === true).length, 1, "exatamente uma deve ser idempotente");
   assert.equal([a, b].filter((resposta) => resposta.json.status === "confirmed").length, 2);
 
-  // Estado final coerente: agendamento confirmado e sinal pago uma única vez.
-  const agenda = await api(`/appointments?client_id=${solicitacao.json.client_id}`);
+  // O sinal entra uma vez; o horário aguarda a confirmação da equipe.
+  const agenda = await api(`/appointments?id=${solicitacao.json.id}`);
+  assert.equal(agenda.status, 200);
   const agendamento = agenda.json.find((item) => Number(item.id) === Number(solicitacao.json.id));
-  assert.equal(agendamento.status, "confirmado");
+  assert.equal(agendamento.status, "awaiting_whatsapp_confirmation");
   // O sinal confirmado aparece no próprio agendamento e o restante a receber
   // é recalculado na mesma transação (120 − 40 de sinal).
   assert.equal(agendamento.deposit_status, "pago");

@@ -27,7 +27,7 @@ const anodizacao = {
 const profissional = { id: 7, name: "Eduarda", specialty: "Body piercer", service_ids: [1, 2] };
 
 function today() {
-  const now = new Date();
+  const now = new Date(Date.now() + 3 * 86_400_000);
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
@@ -53,7 +53,7 @@ async function goToSummary(user, cards) {
   for (const name of cards) await user.click(await screen.findByRole("button", { name: new RegExp(name) }));
   await user.click(screen.getByRole("button", { name: /^Continuar/ }));
   await user.click(await screen.findByRole("button", { name: /Eduarda/ }));
-  const dateButtons = await screen.findAllByRole("button", { name: new RegExp(String(new Date().getFullYear())) });
+  const dateButtons = await screen.findAllByRole("button", { name: new RegExp(today().slice(0, 4)) });
   await user.click(dateButtons[0]);
   await user.click(await screen.findByRole("button", { name: "10:00" }));
   await user.click(screen.getByRole("button", { name: "Continuar" }));
@@ -172,7 +172,7 @@ describe("PublicBooking · apresentação dos serviços", () => {
     const body = sent.options.body;
     expect(JSON.parse(body.get("acknowledged_service_ids"))).toEqual([1]);
     expect(JSON.parse(body.get("items")).filter((item) => item.item_type === "service").map((item) => item.service_id)).toEqual([1, 2]);
-    expect(await screen.findByRole("heading", { name: "Recebemos sua solicitação" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Seu horário foi reservado!" })).toBeInTheDocument();
   });
 
   it("volta às etapas anteriores sem perder os dados preenchidos", async () => {

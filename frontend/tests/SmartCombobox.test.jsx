@@ -201,3 +201,54 @@ describe("SmartCombobox", () => {
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
   });
 });
+
+describe("Busca por combinações de joias", () => {
+  const item = {
+    id: 32, name: "Labret titânio com cristal", category: "Labret", subcategory: "Topo decorativo",
+    description: "Joia para aba nasal com rosca interna", material: "Titânio", quantity: 4,
+    photo_url: "/uploads/gold.jpg", sku: "LAB-CRISTAL",
+    variants: [
+      { id: 321, sku: "LAB-CRISTAL-08", color: "Dourado", material: "Titânio", thickness: "1,2 mm", length: "8 mm", quantity: 3,
+        sale_value: 82, variation_name: "Dourado curto", images: [{ image_url: "/uploads/variant-gold.jpg", fallback_image_url: "https://assets.example.test/variant-gold.jpg" }] },
+      { id: 322, sku: "LAB-CRISTAL-10", color: "Prata", material: "Aço", thickness: "1,6 mm", length: "10 mm", quantity: 1,
+        sale_value: 99, variation_name: "Prata longa", images: [] },
+    ],
+  };
+
+  it("encontra pelo sinônimo e nome parcial e seleciona imagem, preço e SKU da variação", async () => {
+    const selected = vi.fn();
+    render(<SmartCombobox label="Joia" showVariants value="" options={[item]} onSelect={selected} />);
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "ponto de luz dourada" } });
+    const row = within(screen.getByRole("listbox")).getByRole("option");
+    expect(row).toHaveTextContent("LAB-CRISTAL-08");
+    expect(row).toHaveTextContent("R$ 82,00");
+    const image = within(row).getByAltText("Labret titânio com cristal");
+    expect(image.getAttribute("src")).toMatch(/variant-gold.jpg$/);
+    expect(image).toHaveAttribute("loading", "lazy");
+    fireEvent.error(image);
+    expect(image).toHaveAttribute("src", "https://assets.example.test/variant-gold.jpg");
+    await userEvent.click(image);
+    expect(selected).toHaveBeenCalledWith(item, item.variants[0]);
+
+    fireEvent.change(input, { target: { value: "rosca interna prata" } });
+    const silver = within(screen.getByRole("listbox")).getByRole("option");
+    expect(within(silver).getByRole("img", { name: "Sem foto" })).toBeInTheDocument();
+    expect(silver).toHaveTextContent("R$ 99,00");
+  });
+
+  it("filtros respeitam a mesma variação, refletem o primeiro clique e limpam juntos", async () => {
+    const user = userEvent.setup();
+    render(<Modal open title="Venda" onClose={() => {}}><SmartCombobox label="Joia" showVariants options={[item]} /></Modal>);
+    fireEvent.focus(screen.getByRole("combobox", { name: "Joia" }));
+    await user.click(screen.getByLabelText("Material"));
+    await user.click(await screen.findByRole("option", { name: "Titânio", exact: true }));
+    expect(within(screen.getByRole("listbox")).getByRole("option")).toHaveTextContent("LAB-CRISTAL-08");
+    await user.click(screen.getByRole("button", { name: "Mais filtros" }));
+    await user.click(screen.getByLabelText("Espessura"));
+    await user.click(await screen.findByRole("option", { name: "1,6 mm", exact: true }));
+    expect(screen.getByText("Nenhuma joia encontrada")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Limpar filtros" }));
+    expect(within(screen.getByRole("listbox")).getAllByRole("option")).toHaveLength(2);
+  });
+});

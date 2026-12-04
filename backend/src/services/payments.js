@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { confirmAppointmentReservations, releaseAppointmentReservations } from "./reservations.js";
 import { recalculateAppointmentFinancials } from "./finance.js";
+import { WHATSAPP_PENDING } from "./publicBookingAccess.js";
 import { localTimestamp } from "./utils.js";
 
 // Um link de pagamento é uma credencial de baixa entropia operacional: basta
@@ -115,9 +116,10 @@ export async function transitionPaymentIntent(db, { intentId, status, providerEv
     await tx.run("INSERT INTO payment_events (payment_intent_id, provider_event_id, event_type, payload) VALUES (?, ?, ?, ?)", [intentId, providerEventId, status, JSON.stringify(payload)]);
     if (status === "confirmed") {
       const appointment = intent.appointment_id ? await tx.get("SELECT * FROM appointments WHERE id=? FOR UPDATE", [intent.appointment_id]) : null;
-      if (appointment && ["pendente", "awaiting_deposit_proof", "confirmado"].includes(appointment.status)) {
+      if (appointment && ["pendente", "awaiting_deposit_proof", "confirmado", WHATSAPP_PENDING].includes(appointment.status)) {
         await confirmAppointmentReservations(tx, intent.appointment_id);
-        await tx.run("UPDATE appointments SET status='confirmado' WHERE id=?", [intent.appointment_id]);
+        if (!appointment.requires_whatsapp_confirmation && appointment.status !== WHATSAPP_PENDING)
+          await tx.run("UPDATE appointments SET status='confirmado' WHERE id=?", [intent.appointment_id]);
       }
       // O caixa usa datas civis da clínica, inclusive após 21h (UTC já virou
       // o dia). Datas sem fuso enviadas pelo provedor já são civis.

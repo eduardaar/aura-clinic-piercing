@@ -310,9 +310,9 @@ export async function buildFinanceReport(db) {
   // do serviço não cria uma segunda venda, evitando receita duplicada.
   const forecast = await db.get(`
     SELECT
-      COALESCE((SELECT SUM(total_value) FROM appointments WHERE status IN ('pendente', 'awaiting_deposit_proof', 'confirmado')), 0)
+      COALESCE((SELECT SUM(total_value) FROM appointments WHERE status IN ('pendente', 'awaiting_deposit_proof','awaiting_whatsapp_confirmation', 'confirmado')), 0)
         + COALESCE((SELECT SUM(total_value) FROM sales_orders WHERE status IN ('pendente', 'aberta')), 0) AS total,
-      COALESCE((SELECT SUM(remaining_value) FROM appointments WHERE status IN ('pendente', 'awaiting_deposit_proof', 'confirmado')), 0)
+      COALESCE((SELECT SUM(remaining_value) FROM appointments WHERE status IN ('pendente', 'awaiting_deposit_proof','awaiting_whatsapp_confirmation', 'confirmado')), 0)
         + COALESCE((SELECT SUM(total_value) FROM sales_orders WHERE status IN ('pendente', 'aberta')), 0) AS pending
   `);
   const methods = await db.all("SELECT method, COUNT(*) AS total, COALESCE(SUM(amount), 0) AS amount FROM payments GROUP BY method ORDER BY total DESC");
@@ -356,6 +356,12 @@ export async function buildFinanceReport(db) {
     GROUP BY label
     ORDER BY label
   `, [today]);
+  const inventoryCost = await db.get(`
+    SELECT COALESCE(SUM(CASE WHEN o.kind IN ('use','sale') THEN m.composition_cost_cents
+                             ELSE -m.composition_cost_cents END),0)::numeric / 100 AS total
+      FROM jewelry_composition_operations o JOIN stock_movements m ON m.composition_operation_id=o.id
+      WHERE o.kind IN ('use','sale','return','sale_return') AND m.movement_date LIKE ?
+  `, [`${month}%`]);
   const monthRevenue = totals.month_total || 0;
   return {
     totals: {
@@ -366,7 +372,10 @@ export async function buildFinanceReport(db) {
     deposits: { monthTotal: deposits.total || 0 },
     forecast,
     expensesSummary,
-    profit: { estimated: reais(Number(monthRevenue || 0) - Number(expensesSummary.total || 0)) },
+    profit: {
+      composition_cost: inventoryCost.total,
+      estimated: reais(Number(monthRevenue || 0) - Number(expensesSummary.total || 0) - Number(inventoryCost.total)),
+    },
     mostUsedMethod: methods[0]?.method || "Sem registros",
     methods,
     expenses,

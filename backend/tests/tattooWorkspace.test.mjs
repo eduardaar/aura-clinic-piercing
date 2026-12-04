@@ -1,6 +1,8 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { createTenant, deleteTenant, loginTenant, platformLogin, req } from "./helpers.mjs";
+import { BASE, createTenant, deleteTenant, loginTenant, platformLogin, req } from "./helpers.mjs";
+import { tattooAge } from "../src/services/tattooAnamnesis.js";
+import { withTenantSchema } from "../src/db/tenantSession.js";
 import { localDate } from "../src/services/utils.js";
 
 const tenants = [];
@@ -154,7 +156,7 @@ test("bloqueia horários próprios e prepara ficha de tatuagem sem copiar o form
   await expect(`/tattoo/sessions/${sessionId}`, artist, 409, "PATCH", { appointment_time: "12:15" });
   const path = `/tattoo/sessions/${sessionId}/anamnesis`;
   assert.equal((await expect(path, artist, 200)).exists, false);
-  assert.equal((await expect(path, artist, 201, "POST", {})).template_available, false);
+  assert.equal((await expect(path, artist, 201, "POST", {})).template_available, true);
   assert.equal((await expect(path, artist, 200)).exists, true);
   await expect(path, colleague, 404);
   await expect(`/tattoo/blocks/${block.id}`, artist, 200, "DELETE");
@@ -205,4 +207,90 @@ test("mesclagem administrativa preserva projetos e vínculo do cliente", async (
   const profile = await expect(`/tattoo/clients/${target.id}`, artist, 200);
   assert.equal(profile.projects[0].id, projectId);
   assert.equal(profile.sessions.length, 2);
+});
+
+test("calcula idade no aniversário, valida calendário e recusa data futura", () => {
+  assert.equal(tattooAge("2000-12-03", "2026-12-02"), 25);
+  assert.equal(tattooAge("2000-12-03", "2026-12-03"), 26);
+  assert.equal(tattooAge("2001-02-29", "2026-12-03"), null);
+  assert.equal(tattooAge("2026-12-04", "2026-12-03"), null);
+});
+
+test("rascunho, assinatura, histórico e PDF da tatuagem funcionam com acesso restrito", async () => {
+  const data = { full_name: "Pessoa Teste Anamnese", cpf: "529.982.247-25", birth_date: "1990-12-03" };
+  const byCpf = await expect("/tattoo/clients", artist, 201, "POST", data);
+  const duplicate = await expect("/tattoo/clients", artist, 201, "POST", { ...data, full_name: "Nome Alternativo" });
+  assert.equal(duplicate.id, byCpf.id);
+  await expect("/tattoo/clients", artist, 400, "POST", { ...data, cpf: "111.111.111-11" });
+  const base = `/tattoo/clients/${byCpf.id}/anamneses`;
+  const list = await expect(base, artist, 200);
+  assert.equal(list.template.questions.length, 21);
+  assert.equal(list.items.length, 0);
+  const { item } = await expect(base, artist, 201, "POST", {});
+  assert.equal((await expect(base, artist, 201, "POST", {})).item.id, item.id);
+  assert.equal(item.draft.personal.cpf, "52998224725");
+
+  const path = `${base}/${item.id}`;
+  const sign = `${path}/sign`;
+  const saved = await expect(path, artist, 200, "PATCH", { ...item.draft, revision: item.revision });
+  await expect(path, artist, 409, "PATCH", { ...item.draft, revision: item.revision });
+  await expect(sign, artist, 400, "POST", { ...item.draft, revision: saved.item.revision, template_version: 1 });
+
+  const complete = {
+    ...saved.item.draft,
+    revision: saved.item.revision,
+    template_version: 1,
+    personal: { ...saved.item.draft.personal, age: 999 },
+    answers: saved.item.draft.answers.map((answer) => ({ ...answer, answer: answer.key === "allergies", detail: "" })),
+    procedure: { region: "Antebraço", description: "Flores e linhas finas", value: "320,00" },
+    accepted: false,
+    image: { internal: true, publicity: false },
+    signature: [[[50, 200], [410, 700], [850, 300]]],
+  };
+  await expect(sign, artist, 400, "POST", complete);
+  complete.answers.find((answer) => answer.key === "allergies").detail = "Alergia declarada no teste.";
+  await expect(sign, artist, 400, "POST", complete);
+  complete.accepted = true;
+  await expect(sign, artist, 400, "POST", { ...complete, personal: { ...complete.personal, cpf: "12345678900" } });
+  await expect(sign, artist, 400, "POST", { ...complete, signature: [[[50, 50], [50, 50]]] });
+  await expect(sign, artist, 409, "POST", { ...complete, template_version: 2 });
+  const signed = (await expect(sign, artist, 200, "POST", complete)).item;
+  assert.equal(signed.snapshot.age, tattooAge("1990-12-03"));
+  assert.equal(signed.snapshot.personal.age, undefined);
+  assert.equal(signed.snapshot.template.consent, list.template.consent);
+  assert.equal(signed.snapshot.answers.find((answer) => answer.key === "allergies").detail, "Alergia declarada no teste.");
+  assert.deepEqual(signed.snapshot.image, { publicity: false, internal: true });
+  assert.deepEqual(signed.signature, complete.signature);
+  assert.ok(signed.signed_at);
+  await expect(path, artist, 409, "PATCH", { ...complete, revision: signed.revision });
+
+  await withTenantSchema(clinic.tenant.id, async (db) => {
+    await assert.rejects(db.run("UPDATE tattoo_anamnesis_versions SET draft='{}' WHERE id=?", [item.id]), { code: "23514" });
+    await assert.rejects(db.run("DELETE FROM tattoo_anamnesis_versions WHERE id=?", [item.id]), { code: "23514" });
+  });
+  const next = (await expect(base, artist, 201, "POST", {})).item;
+  assert.equal(next.version, 2);
+  assert.equal(next.signed_at, null);
+  assert.equal(next.draft.accepted, false);
+  assert.equal(next.signature, null);
+  assert.equal((await expect(base, artist, 200)).items.length, 2);
+  assert.deepEqual((await expect(path, artist, 200)).item.snapshot, signed.snapshot);
+
+  const pdf = await fetch(`${BASE}${path}/pdf`, { headers: { Authorization: `Bearer ${artist}` } });
+  assert.equal(pdf.status, 200);
+  assert.equal(pdf.headers.get("content-type"), "application/pdf");
+  assert.match(pdf.headers.get("cache-control"), /no-store/);
+  assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString(), "%PDF-");
+  await expect(`${base}/${next.id}/pdf`, artist, 409);
+  await expect(`${path}/pdf`, colleague, 404);
+  await expect(path, piercer, 403);
+  await expect(`${path}?professional_id=${artistId}`, admin, 403);
+  await expect(path, artist, 403, "GET", undefined, otherClinic.slug);
+  await expect(path, null, 401, "GET", undefined, clinic.slug);
+  const audit = await withTenantSchema(clinic.tenant.id, (db) => db.all(
+    "SELECT action,after_data,metadata FROM audit_events WHERE entity_type='tattoo_anamnesis' AND entity_id=?",
+    [String(item.id)],
+  ));
+  assert.ok(audit.some((event) => event.action === "anamnesis_export"));
+  assert.ok(audit.every((event) => event.after_data === null && event.metadata === null));
 });
