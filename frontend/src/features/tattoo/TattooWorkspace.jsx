@@ -16,7 +16,7 @@ const statusNames = {
   atendido: "Concluída",
   cancelado: "Cancelada",
   nao_compareceu: "Não compareceu",
-  confirmado: "Agendada",
+  confirmado: "Agendada", em_atendimento:"Aguardando finalização",
 };
 
 function todayKey() {
@@ -93,7 +93,7 @@ export function TattooWorkspace({ user }) {
   const administrator = user?.role === "admin";
   const professionals = useFetch(administrator ? "/professionals?limit=100&category=tattoo" : null);
   const options = (professionals.data?.items || []).filter((item) => item.professional_category === "tattoo");
-  const [professional, setProfessional] = useState("");
+  const [professional, setProfessional] = useState(administrator?new URLSearchParams(location.search).get("professional_id")||"": "");
   return (
     <section className="stack tattoo-workspace">
       <CrudHeader title="Tatuagem" />
@@ -122,7 +122,7 @@ export function TattooWorkspace({ user }) {
 }
 
 function TattooPanels({ professional }) {
-  const [tab, setTab] = useState("inicio");
+  const [tab, setTab] = useState(new URLSearchParams(location.search).has("pending")?"agenda":"inicio");
   const [mode, setMode] = useState("diario");
   const [date, setDate] = useState(() => isoDay(todayKey()));
   const [dialog, setDialog] = useState(null);
@@ -158,7 +158,7 @@ function TattooPanels({ professional }) {
   const overview = useFetch(tab === "inicio" ? path("/overview") : null);
   const period = buildCalendar([], mode, date);
   const agenda = useFetch(
-    tab === "agenda" || dialog?.type === "hours"
+    tab === "agenda" || tab==="inicio" || dialog?.type === "hours"
       ? path("/agenda", { from: period.days[0].key, to: period.days.at(-1).key })
       : null,
     { refetchInterval: tab === "agenda" ? 30_000 : undefined },
@@ -186,6 +186,11 @@ function TattooPanels({ professional }) {
   }
 
   function openSession(defaults = {}) {
+    if(agenda.data?.reviews?.some(row=>row.overdue)){
+      setPanel("agenda");
+      setError("Existem atendimentos anteriores pendentes de finalização.");
+      return;
+    }
     setSessionSearch("");
     setSessionClientId(String(defaults.client_id || ""));
     setDialog({ type: "session", defaults: { appointment_date: dateKey(date), ...defaults } });
@@ -237,7 +242,7 @@ function TattooPanels({ professional }) {
       <strong>
         {item.appointment_time} · {item.client_name}
       </strong>
-      <span>{item.project_name}</span>
+      <span>{item.professional_name} · {item.project_name} · {item.procedure} · {item.end_time} · {item.duration_minutes/60} h {item.status==="atendido"?"· Finalizado":""}</span>
     </button>
   );
   const stats = overview.data?.stats;
@@ -344,6 +349,7 @@ function TattooPanels({ professional }) {
             </Select>
           </div>
           <ResultState query={agenda} />
+          {agenda.data?.pending?.map(row=><Button key={row.id} variant="secondary" onClick={()=>selectSession(row)}>{row.client_name} · {formatDate(row.appointment_date)} · {agenda.data.reviews.some(r=>r.id===row.id && r.overdue)?"Atrasado — ultrapassou 24 horas":"Aguardando finalização"}</Button>)}
           {agenda.data?.items &&
             (mode === "diario" ? (
               <DailyAgenda day={nextCalendar.days[0]} renderEvent={renderEvent} onEmptySlot={openSession} />
@@ -572,6 +578,7 @@ function TattooPanels({ professional }) {
             <div className="tattoo-inline">
               {!CLOSED.has(selected.status) && (
                 <>
+                  {selected.status!=="em_atendimento" && <Button onClick={async()=>{await quickAction("/sessions/"+selected.id+"/start","POST");setSelected(null);}}>Iniciar sessão</Button>}
                   <Button onClick={() => setDialog({ type: "session", item: selected, defaults: {} })}>Editar</Button>
                   {!Number(selected.deposit_value) && Number(selected.remaining_value) > 0 && (
                     <Button variant="secondary" onClick={() => setDialog({ type: "deposit" })}>
@@ -591,7 +598,7 @@ function TattooPanels({ professional }) {
               )}
               {!professional && <Button variant="secondary" onClick={() =>
                 setDialog({ type: "anamnesis", clientId: selected.client_id, appointmentId: selected.id })}>
-                Anamnese
+                Anamnese do Cliente
               </Button>}
             </div>
           </div>
@@ -611,7 +618,7 @@ function TattooPanels({ professional }) {
         />
       )}
       {dialog?.type === "session" && (
-        <SessionDialog
+        <SessionDialog appointments={agendaItems}
           item={dialog.item}
           defaults={dialog.defaults}
           request={request}

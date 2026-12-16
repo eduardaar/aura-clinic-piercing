@@ -119,6 +119,7 @@ router.get("/api/catalog", withFeature("basic_catalog", async (req, res, db) => 
       AND j.status != 'arquivado'
     ORDER BY j.category, j.name
   `);
+  for(const product of productRows) if(product.launch_started_at && Date.now()-new Date(product.launch_started_at).getTime()>=30*86400000) product.is_new=0;
   const items = (await attachVariants(db, productRows))
     .map((item) => ({
       // Dados públicos

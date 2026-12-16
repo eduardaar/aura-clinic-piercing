@@ -1,3 +1,4 @@
+import { elegantProductName } from "./catalogUtils";
 // Campos compartilhados das telas de categorias e campanhas da vitrine.
 import { useRef, useState } from "react";
 import { ImagePlus } from "lucide-react";
@@ -108,7 +109,7 @@ export function CatalogProductPicker({ linkedIds = [], onAdd, extra = null }) {
             <li key={product.id} className={isLinked ? "is-linked" : ""}>
               <Checkbox
                 label={<span className="catalog-product-picker__item">
-                  <strong>{product.name}</strong>
+                  <strong>{elegantProductName(product.name)}</strong>
                   <small>{[product.sku && `SKU ${product.sku}`, money.format(product.sale_value || 0), `${product.available_quantity} em estoque`].filter(Boolean).join(" · ")}</small>
                 </span>}
                 checked={isLinked || selected.includes(product.id)}

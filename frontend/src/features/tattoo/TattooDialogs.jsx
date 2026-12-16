@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { Modal } from "../../components/common/Crud";
 import { Button, Checkbox, Input, Select, Textarea } from "../../components/common/Ui";
+import { appointmentWindow,occupiedWarning } from "../../lib/calendarUtils";
 import { formatDate } from "../../lib/utils";
 import { currency } from "../shared/helpers";
 import { cpfMask } from "./TattooAnamnesis";
@@ -177,6 +178,7 @@ export function ClientDialog({ client, request, onClose, onSaved }) {
 }
 
 export function SessionDialog({
+  appointments=[],
   item,
   defaults,
   clients,
@@ -204,6 +206,7 @@ export function SessionDialog({
     deposit_method: "Pix",
   });
   const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
+  const windowInfo=appointmentWindow(form.appointment_date,form.appointment_time,form.duration_minutes,appointments,item?.id);
   const choices =
     selectedClient && !clients.some((client) => client.id === selectedClient.id)
       ? [selectedClient, ...clients]
@@ -214,6 +217,7 @@ export function SessionDialog({
       title={item ? "Editar sessão" : "Nova sessão"}
       onClose={onClose}
       onSave={async () => {
+        if(windowInfo.conflict) throw new Error(occupiedWarning);
         await request(item ? `/sessions/${item.id}` : "/sessions", item ? "PATCH" : "POST", form);
         onSaved();
       }}
@@ -272,14 +276,16 @@ export function SessionDialog({
           onChange={(value) => set("appointment_time", value)}
         />
         <Input
-          label="Duração prevista (minutos)"
+          label="Duração (horas)"
           type="number"
-          min={5}
-          max={1439}
-          value={form.duration_minutes}
+          min={Number(form.duration_minutes)%30 ? 0.01 : 0.5} step={Number(form.duration_minutes)%30 ? "any" : 0.5}
+          max={24}
+          value={form.duration_minutes ? Number(form.duration_minutes)/60 : ""}
           required
-          onChange={(value) => set("duration_minutes", value)}
+          onChange={(value) => set("duration_minutes", Math.round(Number(value)*60))}
         />
+        <small>{windowInfo.label}</small>
+        {windowInfo.conflict && <p className="form-error">{occupiedWarning}</p>}
         <Input
           label="Tipo de serviço"
           value={form.procedure}
@@ -351,6 +357,7 @@ export function SessionActionDialog({ type, item, request, onClose, onSaved }) {
   const [form, setForm] = useState({
     amount: type === "payments" ? item.remaining_value : "",
     method: "Pix",
+    indicator:"",indicator_confirmed:false,
     executed_minutes: item.duration_minutes,
     resolution: Number(item.deposit_value) > 0 && item.deposit_status === "pago" ? "retain_deposit" : "no_payment",
     refund_method: "Pix",
@@ -398,15 +405,19 @@ export function SessionActionDialog({ type, item, request, onClose, onSaved }) {
       ) : (
         <>
           <p className="field-hint">Saldo da sessão {currency.format(item.remaining_value)}</p>
+          {type==="complete" && <>
+            <Input label="Identificação do indicador químico" required value={form.indicator} onChange={v=>set("indicator",v)}/>
+            <Checkbox checked={form.indicator_confirmed} onChange={v=>set("indicator_confirmed",v)} label="Revisei e confirmo o indicador químico aprovado."/>
+          </>}
           {type === "complete" && (
             <Input
-              label="Tempo de execução (minutos)"
+              label="Tempo de execução (horas)"
               type="number"
-              min={1}
-              max={1440}
-              value={form.executed_minutes}
+              min={0.01} step="any"
+              max={24}
+              value={Number(form.executed_minutes)/60 || ""}
               required
-              onChange={(value) => set("executed_minutes", value)}
+              onChange={(value) => set("executed_minutes", Math.round(Number(value)*60))}
             />
           )}
           <Input

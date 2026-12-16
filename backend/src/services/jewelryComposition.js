@@ -283,8 +283,9 @@ async function logMovement(db, entry, direction, quantity, costCents, lots, oper
   return db.get(
     `INSERT INTO stock_movements
       (jewelry_id,variant_id,movement_type,quantity,notes,movement_date,purchase_order_id,purchase_order_item_id,
-       sales_order_id,sales_order_item_id,sales_return_item_id,composition_operation_id,composition_cost_cents,composition_lots)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
+       sales_order_id,sales_order_item_id,sales_return_item_id,composition_operation_id,composition_cost_cents,composition_lots,
+       appointment_id,appointment_professional_id,appointment_client_id)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,(SELECT client_id FROM appointments WHERE id=?)) RETURNING id`,
     [
       entry.product.id,
       entry.variantId,
@@ -299,7 +300,7 @@ async function logMovement(db, entry, direction, quantity, costCents, lots, oper
       refs.saleReturnLineId ?? null,
       operation.id,
       costCents,
-      JSON.stringify(lots),
+      JSON.stringify(lots),operation.appointment_id ?? null,operation.professional_id ?? null,operation.appointment_id ?? null,
     ],
   );
 }

@@ -21,7 +21,7 @@ import {
   resolveCommissionRule,
   sameCommissionEntries
 } from "../src/services/commissions.js";
-import { createTenant, loginTenant, req } from "./helpers.mjs";
+import { createTenant, loginTenant, requestWithClinicalFixture as req } from "./helpers.mjs";
 import { withTenantSchema } from "../src/db/tenantSession.js";
 import { deprovisionTenant } from "../src/services/tenants.js";
 

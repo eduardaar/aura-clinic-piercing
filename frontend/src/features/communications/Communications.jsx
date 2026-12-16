@@ -50,7 +50,7 @@ async function request(path, options = {}) {
 export function Communications({ initialTab = "service" }) {
   const templatesRequest = useFetch("/communication-templates");
   const rulesRequest = useFetch("/automation-rules");
-  const notificationsRequest = useFetch("/notifications");
+  const notificationsRequest = useFetch("/notifications",{refetchInterval:30000});
   const aiStatusRequest = useFetch("/ai-assistant/status");
   const creditsRequest = useFetch("/communication-credits");
   const [templates, setTemplates] = useState([]);
@@ -150,7 +150,7 @@ export function Communications({ initialTab = "service" }) {
     setFeedback("");
     try {
       const result = await request("/automations/process", { method: "POST", body: JSON.stringify({ limit: 100 }) });
-      setFeedback(`${result.ready} mensagem(ns) preparada(s) para envio.`);
+      setFeedback(`${result.ready} mensagem(ns) processada(s). Confira o status de cada envio.`);
       notificationsRequest.refresh();
     } catch (error) {
       setFeedback(error.message);
@@ -288,9 +288,11 @@ export function Communications({ initialTab = "service" }) {
               {
                 key: "status",
                 label: "Status",
-                render: (item) => <StatusBadge status={item.status}>{item.status}</StatusBadge>
+                render: (item) => <><StatusBadge status={item.status}>{({pending:"Agendada",processing:"Processando",ready:"Aguardando envio manual",sent:"Enviada",failed:"Falha",cancelled:"Cancelada"})[item.status] || item.status}</StatusBadge>{item.last_error && <small>{item.last_error}</small>}</>
               },
               { key: "destination", label: "Destino", render: (item) => item.destination || "—" },
+              {key:"channel",label:"Canal"},
+              {key:"professional_name",label:"Profissional"},
               { key: "message", label: "Mensagem" },
               {
                 key: "scheduled_at",
@@ -340,7 +342,12 @@ export function Communications({ initialTab = "service" }) {
                       </Select>
                       <Input label="Intervalo em minutos" type="number" min="0" value={rule.timing_minutes ?? Math.abs(Number(rule.offset_minutes || 0))} onChange={(value) => updateRuleTiming(rule, "minutes", value)} />
                     </div>
-                    <div className="communication-rule-reference"><span>Canal</span><strong>{rule.channel === "email" ? "E-mail" : "WhatsApp"}</strong><span>Modelo</span><strong>{rule.template_name || rule.template_key}</strong></div>
+                    <Select label="Canal da automação" value={rule.channel} onChange={value=>updateRule(rule.id,"channel",value)}>
+                      <option value="whatsapp">WhatsApp</option><option value="email">E-mail</option>
+                    </Select>
+                    <Select label="Modelo da automação" value={rule.template_key} onChange={value=>updateRule(rule.id,"template_key",value)}>
+                      {templates.filter(t=>Number(t.is_active) || t.template_key===rule.template_key).map(t=><option key={t.template_key} value={t.template_key}>{t.name}{Number(t.is_active)?"":" (inativo)"}</option>)}
+                    </Select>
                     <Checkbox label="Automação ativa" checked={Boolean(Number(rule.is_active))} onChange={(value) => updateRule(rule.id, "is_active", value ? 1 : 0)} />
                     <div className="communication-rule-footer"><small>{rule.run_count || 0} execução(ões) registrada(s)</small><Button variant="secondary" disabled={busy === `rule-${rule.id}`} onClick={() => saveRule(rule)}>
                       <Save size={15} /> Salvar automação
@@ -362,6 +369,10 @@ export function Communications({ initialTab = "service" }) {
                 {category.items.map((template) => (
                   <article className="detail-card" key={template.id}>
                     <Input label="Nome" value={template.name || ""} onChange={(value) => updateTemplate(template.id, "name", value)} />
+                    <Select label="Canal padrão" value={template.channel} onChange={value=>updateTemplate(template.id,"channel",value)}>
+                      <option value="whatsapp">WhatsApp</option><option value="email">E-mail</option>
+                    </Select>
+                    <Input label="Assunto do e-mail" value={template.subject || ""} onChange={value=>updateTemplate(template.id,"subject",value)}/>
                     <Textarea label="Mensagem" rows={7} value={template.body || ""} onChange={(value) => updateTemplate(template.id, "body", value)} />
                     <Checkbox label="Modelo ativo" checked={Boolean(Number(template.is_active))} onChange={(value) => updateTemplate(template.id, "is_active", value ? 1 : 0)} />
                     <Button variant="secondary" disabled={busy === `template-${template.id}`} onClick={() => saveTemplate(template)}>

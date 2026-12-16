@@ -79,7 +79,7 @@ export async function rotateClinicSession(db, refreshToken, req) {
   return db.transaction(async (tx) => {
     const hash = hashRefreshToken(refreshToken);
     const session = await tx.get(
-      `SELECT s.id, s.user_id, s.session_version, u.id AS uid, u.name, u.email, u.role,
+      `SELECT s.id, s.user_id, s.session_version, u.id AS uid, u.name, u.email, u.role,u.professional_id,u.access_profile_id,
             u.session_version AS current_session_version, s.refresh_token_hash, s.remember_access
        FROM user_sessions s
        JOIN users u ON u.id = s.user_id
@@ -119,7 +119,7 @@ export async function rotateClinicSession(db, refreshToken, req) {
         id: session.uid,
         name: session.name,
         email: session.email,
-        role: session.role,
+        role: session.role,professional_id:session.professional_id,access_profile_id:session.access_profile_id,
         session_version: session.current_session_version,
       },
     };

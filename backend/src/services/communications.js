@@ -1,3 +1,4 @@
+import { PUBLIC_APP_URL } from "../config/index.js";
 import { normalizeWhatsappNumber, whatsappLink } from "./notifications.js";
 import { sendWhatsAppCloudText, whatsappCloudStatus } from "./whatsappCloud.js";
 import { emailProviderStatus, sendTransactionalEmail } from "./emailProvider.js";
@@ -9,7 +10,7 @@ import {
 
 export const TEMPLATE_VARIABLES = [
   "cliente", "profissional", "estudio", "servico", "joias", "data", "horario", "total",
-  "desconto", "sinal", "restante", "endereco", "protocolo", "link", "promocao", "cupom"
+  "catalogo","desconto", "sinal", "restante", "endereco", "protocolo", "link", "promocao", "cupom"
 ];
 
 export function renderTemplate(body, variables = {}) {
@@ -34,11 +35,16 @@ export async function queueTemplateNotification(db, {
     ? await db.get("SELECT email FROM clients WHERE id=?", [clientId])
     : null;
   const normalizedDestination = deliveryChannel === "email"
-    ? String(emailRecipient?.email || destination || "").trim().toLowerCase()
+    ? String((clientId ? emailRecipient?.email : destination) || "").trim().toLowerCase()
     : normalizeWhatsappNumber(destination);
+  if(template.body?.includes("{{catalogo}}") || template.subject?.includes("{{catalogo}}")){
+    const tenant=await db.get("SELECT slug FROM platform.tenants WHERE COALESCE(NULLIF(schema_name,''),'tenant_' || id)=current_schema()");
+    if(tenant?.slug) variables={...variables,catalogo:PUBLIC_APP_URL+"/catalogo?t="+encodeURIComponent(tenant.slug)};
+  }
   const message = renderTemplate(template.body, variables);
   const subject = renderTemplate(template.subject || template.name, variables);
-  const status = normalizedDestination ? "pending" : "failed";
+  const validDestination=deliveryChannel==="email" ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedDestination): Boolean(normalizedDestination);
+  const status = validDestination ? "pending" : "failed";
   await db.run(
     `INSERT INTO notification_queue
       (client_id, professional_id, appointment_id, automation_rule_id, channel, destination, template, payload, message, status, attempts, last_error, scheduled_at, unique_key)
@@ -51,18 +57,29 @@ export async function queueTemplateNotification(db, {
         subject,
         ...(deliveryChannel === "whatsapp" ? { whatsapp_link: whatsappLink(normalizedDestination, message) } : {})
       }),
-      message, status, normalizedDestination ? "" : "Destino inválido.", scheduledAt, uniqueKey
+      message, status, validDestination ? "" : "Destino inválido.", scheduledAt, uniqueKey
     ]
   );
   return uniqueKey ? db.get("SELECT * FROM notification_queue WHERE unique_key=?", [uniqueKey]) : null;
 }
 
 export async function processDueCommunications(db, limit = 100, tenantId = null) {
+  const enabledRule = `(nq.automation_rule_id IS NULL OR EXISTS (
+        SELECT 1 FROM automation_rules ar JOIN communication_templates ct ON ct.template_key=ar.template_key
+        WHERE ar.id=nq.automation_rule_id AND ar.is_active=1 AND ct.is_active=1
+        AND ct.template_key=nq.template AND ar.channel=nq.channel))`;
   const due = await db.all(
-    "SELECT * FROM notification_queue WHERE status='pending' AND scheduled_at <= ? ORDER BY scheduled_at, id LIMIT ?",
+    `SELECT * FROM notification_queue nq WHERE status='pending' AND scheduled_at <= ?
+      AND ${enabledRule} ORDER BY scheduled_at, id LIMIT ?`,
     [new Date().toISOString(), Math.min(Math.max(Number(limit || 100), 1), 500)]
   );
+  let claimed=0;
   for (const item of due) {
+    const claim=await db.get(`UPDATE notification_queue nq SET status='processing'
+      WHERE nq.id=? AND nq.status='pending'
+      AND ${enabledRule} RETURNING nq.id`,[item.id]);
+    if(!claim) continue;
+    claimed++;
     let status = "ready";
     let details = { channel: item.channel, automatic_send: false };
     let lastError = "";
@@ -118,7 +135,7 @@ export async function processDueCommunications(db, limit = 100, tenantId = null)
       details = { channel: item.channel, automatic_send: true, provider, error: lastError };
     }
     await db.run(
-      "UPDATE notification_queue SET status=?, attempts=attempts+1, last_error=?, sent_at=CASE WHEN ?='sent' THEN CURRENT_TIMESTAMP ELSE sent_at END WHERE id=? AND status='pending'",
+      "UPDATE notification_queue SET status=?, attempts=attempts+1, last_error=?, sent_at=CASE WHEN ?='sent' THEN CURRENT_TIMESTAMP ELSE sent_at END WHERE id=? AND status='processing'",
       [status, lastError, status, item.id]
     );
     if (item.automation_rule_id) {
@@ -128,7 +145,7 @@ export async function processDueCommunications(db, limit = 100, tenantId = null)
       );
     }
   }
-  return due.length;
+  return claimed;
 }
 
 export async function scheduleAppointmentClientAutomations(db, appointmentId) {
@@ -144,6 +161,8 @@ function appointmentVariables(appointment) {
     data: appointment.appointment_date,
     horario: appointment.appointment_time,
     total: appointment.total_value,
+    desconto:appointment.discount_value,
+    joias:appointment.jewelry_names,
     sinal: appointment.deposit_value,
     restante: appointment.remaining_value,
     endereco: appointment.company_address || "",
@@ -165,6 +184,7 @@ export async function cancelPendingAppointmentCommunications(db, appointmentId, 
 export async function scheduleClientAutomationEvent(db, appointmentId, eventTypes, { uniqueContext = "" } = {}) {
   const appointment = await db.get(`
     SELECT a.*, c.full_name, c.whatsapp, p.name AS professional_name, ct.brand_name,
+      (SELECT string_agg(j.name,' • ' ORDER BY ai.id) FROM appointment_items ai JOIN jewelry_inventory j ON j.id=ai.jewelry_id WHERE ai.appointment_id=a.id) AS jewelry_names,
       (SELECT value FROM catalog_settings WHERE key='company_address') AS company_address
     FROM appointments a
     JOIN clients c ON c.id=a.client_id
@@ -173,7 +193,7 @@ export async function scheduleClientAutomationEvent(db, appointmentId, eventType
     WHERE a.id=?
   `, [appointmentId]);
   if (!appointment) return [];
-  const start = new Date(`${appointment.appointment_date}T${appointment.appointment_time}:00`);
+  const start = new Date(`${appointment.appointment_date}T${appointment.appointment_time.slice(0,5)}:00-03:00`);
   const events = [...new Set((Array.isArray(eventTypes) ? eventTypes : [eventTypes]).filter(Boolean).map(String))];
   if (!events.length) return [];
   const rules = await db.all(
@@ -190,12 +210,12 @@ export async function scheduleClientAutomationEvent(db, appointmentId, eventType
     if (scheduled < new Date() && rule.event_type === "appointment_upcoming") continue;
     const context = uniqueContext ? `:${String(uniqueContext).replace(/[^a-zA-Z0-9_-]/g, "-")}` : "";
     const key = `appointment:${appointment.id}:client:${rule.rule_key}${context}`;
-    await queueTemplateNotification(db, {
-      templateKey: rule.template_key, clientId: appointment.client_id, appointmentId: appointment.id,
+    const notification=await queueTemplateNotification(db, {
+      templateKey: rule.template_key, clientId: appointment.client_id, professionalId:appointment.professional_id, appointmentId: appointment.id,
       automationRuleId: rule.id, destination: appointment.whatsapp, scheduledAt: scheduled.toISOString(), uniqueKey: key,
       variables: appointmentVariables(appointment), channel: rule.channel
     });
-    queued.push(key);
+    if(notification) queued.push(key);
   }
   return queued;
 }

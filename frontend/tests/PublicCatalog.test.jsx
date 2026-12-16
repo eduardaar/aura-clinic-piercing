@@ -98,8 +98,8 @@ describe("PublicCatalog", () => {
     expect(screen.getByRole("option", { name: /6mm/ })).not.toHaveAttribute("data-disabled");
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("button", { name: /Adicionar 1 ao carrinho/ })).not.toBeInTheDocument();
-    const contact = screen.getByRole("link", { name: "Pedir pelo WhatsApp" });
-    expect(new URL(contact.href).searchParams.get("text")).toContain("Variacao: 6mm");
+    const contact = screen.getByRole("link", { name: "Consultar disponibilidade pelo WhatsApp" });
+    expect(new URL(contact.href).searchParams.get("text")).toContain("Variação: 6mm");
     await user.click(screen.getByRole("combobox"));
     await user.click(screen.getByRole("option", { name: /8mm/ }));
     fireEvent.click(screen.getByRole("button", { name: "Adicionar 1 ao carrinho" }));
@@ -121,14 +121,14 @@ describe("PublicCatalog", () => {
     fireEvent.change(quantity, { target: { value: "" } });
     expect(quantity.value).toBe("");
     expect(screen.getByRole("button", { name: "Finalizar no site" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Finalizar pelo WhatsApp" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Finalizar pedido" })).toBeDisabled();
     expect(screen.queryByRole("link", { name: "Finalizar no site" })).not.toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("Informe quantidades inteiras");
     fireEvent.change(quantity, { target: { value: "4" } });
     expect(screen.getByRole("button", { name: "Finalizar no site" })).toBeDisabled();
     fireEvent.change(quantity, { target: { value: "2" } });
     expect(screen.getByRole("link", { name: "Finalizar no site" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Finalizar pelo WhatsApp" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Finalizar pedido" })).toBeInTheDocument();
   });
   it("informa produto ausente sem mostrar um produto diferente", () => {
     window.history.replaceState({}, "", "/catalogo/produto/999?t=clinica-a");
@@ -244,4 +244,19 @@ describe("quantidades na compra pública", () => {
       publicApiFetch.mockImplementation(original);
     }
   });
+});
+
+it("leva pedraria, anodização, quantidade e subtotal do SKU ao WhatsApp da clínica",async()=>{
+  window.history.replaceState({},"","/catalogo/produto/2?t=clinica-a");
+  localStorage.setItem("aura-catalog-order:clinica-a", JSON.stringify([{...product(4, 3), qty:2}]));
+  catalog.data.items[1].variants=["Azul","Rosa"].map((stone_color,i)=>({id:20+i,variation_name:"Labret 8mm",quantity:2,sale_value:120,color:"Dourado,Prata",stone_color}));
+  render(<PublicCatalog/>);
+  const user=userEvent.setup();
+  await user.click(screen.getByLabelText("Cor da pedraria"));
+  await user.click(screen.getByRole("option",{name:"Rosa"}));
+  await user.click(screen.getByRole("button",{name:"Adicionar 1 ao carrinho"}));
+  const link=new URL((await screen.findByRole("link",{name:"Finalizar pedido"})).href);
+  expect(link.pathname).toBe("/5571999999999");
+  for(const text of ["Rosa","Dourado","Quantidade: 1","Subtotal","120,00","Joia 4","Quantidade: 2","320,00"]) expect(link.searchParams.get("text")).toContain(text);
+  expect(JSON.parse(localStorage.getItem("aura-catalog-order:clinica-a"))[1].selected_variant_id).toBe(21);
 });

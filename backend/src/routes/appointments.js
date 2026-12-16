@@ -1,3 +1,4 @@
+import { assertCanSchedule,pendingReviews,reviewIndicator } from "../services/completionReview.js";
 import { WHATSAPP_PENDING } from "../services/publicBookingAccess.js";
 import { appointmentEndTime, appointmentInterval, hasAppointmentOverlap, lockSharedSchedule, occupiesSchedule } from "../services/scheduleOccupancy.js";
 import { CompositionError, validateCompositionAppointmentItems } from "../services/jewelryComposition.js";
@@ -6,7 +7,7 @@ import { normalizeCompletionPayments } from "../services/completionPayments.js";
 import { Router } from "express";
 import { withFeature } from "../middleware/withDb.js";
 import { parseUpload, privateUpload, registerPrivateFiles } from "../middleware/upload.js";
-import { normalizeAppointment, addMinutesToTime, localTimestamp } from "../services/utils.js";
+import { normalizeAppointment, addMinutesToTime, localTimestamp,timeToMinutes } from "../services/utils.js";
 import { parsePaging, pageResponse } from "../services/pagination.js";
 import { textSearch } from "../services/textSearch.js";
 import {
@@ -250,9 +251,12 @@ async function validateAppointmentItemsStock(db, items = [], appointmentId = nul
     if (error instanceof CompositionError) return error.message;
     throw error;
   }
+  const requested=new Map();
   for (const item of lines) {
     if (!item.jewelry_id || handled.has(item)) continue;
-    const quantity = Math.max(1, Number(item.quantity || 1));
+    const key=item.jewelry_id+"-"+(item.jewelry_variant_id || 0);
+    const quantity=(requested.get(key)||0)+Math.max(1,Number(item.quantity||1));
+    requested.set(key,quantity);
     if (item.jewelry_variant_id) {
       const variant = await db.get(
         "SELECT quantity FROM jewelry_variants WHERE id = ? AND jewelry_id = ? AND is_active = 1",
@@ -290,6 +294,12 @@ router.get("/api/appointments/:id/public-status-history", withFeature("agenda", 
 function mayManageLinkedBooking(user, appointment) {
   return user.role !== "piercer" || !user.professional_id || Number(user.professional_id) === Number(appointment.professional_id);
 }
+
+router.get("/api/appointments/pending-reviews",withFeature("agenda",async(req,res,db)=>{
+  if (!authorizePermission(req,res,P.APPOINTMENTS_VIEW)) return;
+  if(req.user.role!=="admin" && !req.user.professional_id) return res.json([]);
+  res.json(await pendingReviews(db,req.user.role==="admin"?null:req.user.professional_id));
+}));
 
 router.get("/api/appointments", withFeature("agenda", async (req, res, db) => {
   if (!authorizePermission(req, res, P.APPOINTMENTS_VIEW)) return;
@@ -370,7 +380,13 @@ router.post("/api/appointments", withFeature("agenda", async (req, res, db) => {
   const body = normalizeAppointment(req.body);
   const professional = await db.get("SELECT professional_category FROM professionals WHERE id = ?", [body.professional_id]);
   if (professional?.professional_category === "tattoo") return res.status(409).json({ error: "Agende sessões de tatuagem pela área Tatuagem." });
-  // Bloqueia horários já ocupados para o mesmo profissional.
+  try {
+    await assertCanSchedule(db,body.professional_id,req.user);
+  }catch(error){
+    if(financialError(res,error)) return;
+    throw error;
+  }
+  // Validação prévia. A verificação de intervalo é repetida com trava na transação.
   const conflict = await db.get(
     `SELECT id FROM appointments
      WHERE professional_id = ? AND appointment_date = ? AND appointment_time = ?
@@ -378,7 +394,7 @@ router.post("/api/appointments", withFeature("agenda", async (req, res, db) => {
     [body.professional_id, body.appointment_date, body.appointment_time]
   );
   if (conflict) {
-    return res.status(409).json({ error: "Horário ocupado para este profissional." });
+    return res.status(409).json({ error: "Este horário já está ocupado por outro atendimento. Selecione um horário disponível." });
   }
   const photoUrl = req.file ? `/api/private-files/${req.file.filename}` : body.reference_photo_url || "";
   const client = await upsertClient(db, body);
@@ -423,7 +439,8 @@ router.post("/api/appointments", withFeature("agenda", async (req, res, db) => {
   if (operationTotals.discountExceedsGross) return res.status(400).json({ error: DISCOUNT_ABOVE_GROSS_MESSAGE });
   const totalValue = operationTotals.netTotal;
   const remainingValue = operationTotals.outstandingBalance;
-  const duration = totals.durationMinutes || Number(service?.duration_minutes || body.duration_minutes || 40);
+  const duration = totals.durationMinutes || Number(body.duration_minutes || service?.duration_minutes || 40);
+  if(!Number.isSafeInteger(duration) || duration<=0 || timeToMinutes(body.appointment_time)+duration>=1440) return res.status(400).json({error:"Duração inválida ou término fora do dia."});
   const endTime = addMinutesToTime(body.appointment_time, duration);
   const hasManualDiscount = manualDiscountCents > 0 || Boolean(manualDiscountReason);
   // Agendamento + itens + sinal formam um registro só: agendamento sem itens
@@ -433,8 +450,10 @@ router.post("/api/appointments", withFeature("agenda", async (req, res, db) => {
     appointmentId = await db.transaction(async (tx) => {
     const shared = await lockSharedSchedule(tx);
     await tx.get("SELECT id FROM professionals WHERE id=? FOR UPDATE", [body.professional_id]);
-    if (await hasAppointmentOverlap(tx, { ...body, end_time: endTime, duration_minutes: duration, service_rules_snapshot: serviceRulesSnapshot }, { shared }))
-      throw new FinancialRuleError(shared ? "O espaço compartilhado já está ocupado nesse horário." : "O horário conflita com outro atendimento ou com seu intervalo obrigatório.", 409);
+    if (body.status==="atendido") throw new FinancialRuleError("Finalize pelo atendimento.",409);
+    await assertCanSchedule(tx,body.professional_id,req.user);
+    if (await hasAppointmentOverlap(tx, { ...body, id:null, end_time: endTime, duration_minutes: duration, service_rules_snapshot: serviceRulesSnapshot }, { shared }))
+      throw new FinancialRuleError(shared ? "Este horário já está ocupado por outro atendimento. Selecione um horário disponível." : "O horário conflita com outro atendimento ou com seu intervalo obrigatório.", 409);
     const result = await tx.run(
       `INSERT INTO appointments
       (client_id, professional_id, service_id, jewelry_id, jewelry_variant_id, procedure, description, piercing_region, appointment_date, appointment_time, end_time, total_value, service_value, jewelry_value, subtotal_value, discount_value, coupon_id, coupon_code, coupon_snapshot, deposit_value, remaining_value, deposit_payment_method, remaining_payment_method, deposit_status, deposit_paid_at, financial_notes, status, notes, reference_photo_url, duration_minutes, service_rules_snapshot, operational_requirements_snapshot, manual_discount_value, manual_discount_reason, manual_discount_updated_by, manual_discount_updated_at)
@@ -546,12 +565,14 @@ router.post("/api/appointments/:id/complete", withFeature("agenda", async (req, 
       !(await requireFeature(req, res, "basic_finance"))) return;
   try {
     await db.transaction(async (tx) => {
-      const booking = await tx.get("SELECT status FROM appointments WHERE id=? FOR UPDATE", [req.params.id]);
+      const booking = await tx.get("SELECT * FROM appointments WHERE id=? FOR UPDATE", [req.params.id]);
       if (booking?.status === WHATSAPP_PENDING) {
         const error = new FinancialRuleError("Confirme o agendamento pelo WhatsApp antes de concluir o atendimento.", 409);
         error.code = WHATSAPP_PENDING;
         throw error;
       }
+      if(!booking || booking.status!==before.status || !occupiesSchedule(booking.status)) throw new FinancialRuleError("Atualize o atendimento antes de finalizar.",409);
+      await reviewIndicator(tx,req,booking);
       await assertCompletionServiceRules(tx, req.params.id);
       await registerCompletionPayments(tx, req.params.id, req.body.payments, req.user?.id);
       await tx.run("UPDATE appointments SET status = 'atendido', financial_notes = ?, updated_at = ? WHERE id = ?", [req.body.financial_notes === undefined ? before.financial_notes || ""
@@ -724,7 +745,10 @@ router.patch("/api/appointments/:id", withFeature("agenda", async (req, res, db)
     derived.jewelry_variant_id = optionalId(firstItem.jewelry_variant_id);
     derived.procedure = req.body.procedure || firstItem.procedure_name || service?.name || appointment.procedure;
     derived.piercing_region = req.body.piercing_region || firstItem.region || appointment.piercing_region;
-    derived.end_time = req.body.appointment_time ? addMinutesToTime(req.body.appointment_time, totals.durationMinutes || Number(service?.duration_minutes || appointment.duration_minutes || 40)) : req.body.end_time;
+    derived.duration_minutes = totals.durationMinutes || Number(service?.duration_minutes || appointment.duration_minutes || 40);
+    if(!Number.isSafeInteger(derived.duration_minutes) || derived.duration_minutes<=0 || timeToMinutes(req.body.appointment_time || appointment.appointment_time)+derived.duration_minutes>=1440)
+      return res.status(400).json({error:"Duração inválida ou término fora do dia."});
+    derived.end_time = addMinutesToTime(req.body.appointment_time || appointment.appointment_time,derived.duration_minutes);
     // Itens sem preço (legado): o total informado vira o bruto do serviço.
     if (totals.procedureValue + totals.jewelryValue === 0 && Number(req.body.total_value) > 0) {
       derived.service_value = Number(req.body.total_value);
@@ -739,8 +763,14 @@ router.patch("/api/appointments/:id", withFeature("agenda", async (req, res, db)
     derived.operational_requirements_snapshot = JSON.stringify(mergeOperationalRequirements(items.map((item) => item.operational_requirements_snapshot)));
     pendingItems = items;
   }
-  if (scheduleChanged && req.body.appointment_time && !derived.end_time && !req.body.end_time)
-    derived.end_time = addMinutesToTime(req.body.appointment_time, Number(appointment.duration_minutes || 40));
+  if (!pendingItems && (scheduleChanged || req.body.duration_minutes!==undefined || req.body.end_time!==undefined)) {
+    const start=req.body.appointment_time || appointment.appointment_time;
+    const minutes=Number(req.body.duration_minutes ?? (req.body.end_time ? timeToMinutes(req.body.end_time)-timeToMinutes(start) : appointment.duration_minutes || 40));
+    if(!Number.isSafeInteger(minutes) || minutes<=0 || timeToMinutes(start)+minutes>=1440)
+      return res.status(400).json({error:"Duração inválida ou término fora do dia."});
+    derived.duration_minutes=minutes;
+    derived.end_time=addMinutesToTime(start,minutes);
+  }
 
   // Reenviar a data original ao preencher/finalizar a ficha não é reagendar.
   // A antecedência continua obrigatória em uma mudança real de data ou hora,
@@ -783,7 +813,7 @@ router.patch("/api/appointments/:id", withFeature("agenda", async (req, res, db)
     if (!appointment.arrived_at) derived.arrived_at = localTimestamp();
     if (!appointment.started_at) derived.started_at = localTimestamp();
   }
-  const fields = ["status", "appointment_date", "appointment_time", "end_time", "professional_id", "service_id", "jewelry_id", "jewelry_variant_id", "procedure", "description", "piercing_region", "deposit_value", "deposit_payment_method", "remaining_payment_method", "deposit_status", "deposit_paid_at", "financial_notes", "notes", "arrived_at", "started_at", "service_rules_snapshot", "operational_requirements_snapshot"];
+  const fields = ["status", "appointment_date", "appointment_time", "end_time", "professional_id", "service_id", "jewelry_id", "jewelry_variant_id", "procedure", "description", "piercing_region", "deposit_value", "deposit_payment_method", "remaining_payment_method", "deposit_status", "deposit_paid_at", "financial_notes", "notes", "service_rules_snapshot", "operational_requirements_snapshot"];
   const values = { ...req.body, ...derived };
   const updates = [
     ...fields.filter((field) => values[field] !== undefined),
@@ -802,6 +832,14 @@ router.patch("/api/appointments/:id", withFeature("agenda", async (req, res, db)
       // total com promoção) antes de a alteração ser aplicada.
       const baseline = await recalculateAppointmentFinancials(tx, req.params.id);
       const locked = baseline.appointment;
+      if(locked.status!==appointment.status) throw new FinancialRuleError("Atualize o atendimento antes de alterar.",409);
+      if(req.body.status==="atendido" && !occupiesSchedule(locked.status)) throw new FinancialRuleError("Atendimento inativo.",409);
+      if(req.body.status==="atendido") await reviewIndicator(tx,req,locked);
+      const started = locked.status === "em_atendimento" || (locked.started_at && ["chegou", "confirmado", "pendente"].includes(locked.status));
+      if (started && req.body.status && !["atendido", "em_atendimento", "cancelado", "nao_compareceu"].includes(req.body.status))
+        throw new FinancialRuleError("Não é possível voltar à espera depois de iniciar o atendimento.", 409);
+      if ((scheduleChanged || professionalChanged) && started && req.user.role !== "admin")
+        throw new FinancialRuleError("Finalize o atendimento iniciado ou solicite a correção à administração.",409);
       const awaitingWhatsapp = locked.status === WHATSAPP_PENDING;
       if (awaitingWhatsapp && !mayManageLinkedBooking(req.user, locked))
         throw new FinancialRuleError("Este agendamento está vinculado a outro profissional.", 403);
@@ -825,11 +863,12 @@ router.patch("/api/appointments/:id", withFeature("agenda", async (req, res, db)
       );
       if (scheduleChanged || professionalChanged || confirmingWhatsapp || changedOccupancy) {
         const professional = await tx.get("SELECT active FROM professionals WHERE id=? FOR UPDATE", [target.professional_id]);
+        if(professionalChanged || !occupiesSchedule(locked.status)) await assertCanSchedule(tx,target.professional_id,req.user);
         if (confirmingWhatsapp && !professional?.active)
           throw new FinancialRuleError("O profissional deste horário está indisponível.", 409);
         if ((!shared || occupiesSchedule(values.status ?? locked.status)) &&
             await hasAppointmentOverlap(tx, target, { shared, publicPendingOnly: !shared && !confirmingWhatsapp }))
-          throw new FinancialRuleError(shared ? "O espaço compartilhado já está ocupado nesse horário." : "O horário conflita com outro atendimento. Confira a agenda antes de confirmar.", 409);
+          throw new FinancialRuleError(shared ? "Este horário já está ocupado por outro atendimento. Selecione um horário disponível." : "O horário conflita com outro atendimento. Confira a agenda antes de confirmar.", 409);
         if (confirmingWhatsapp) {
           const rules = parseServiceRulesSnapshot(target.service_rules_snapshot);
           const slots = await availableBookingSlots(tx, {
@@ -848,6 +887,15 @@ router.patch("/api/appointments/:id", withFeature("agenda", async (req, res, db)
         }
       }
       if (pendingItems) {
+        const beforeItems=await tx.all("SELECT jewelry_id,jewelry_variant_id,quantity,jewelry_unit_price FROM appointment_items WHERE appointment_id=? AND jewelry_id IS NOT NULL ORDER BY id",[locked.id]);
+        const snapshot=lines=>lines.filter(line=>line.jewelry_id).map(line=>[Number(line.jewelry_id),Number(line.jewelry_variant_id),Number(line.quantity),Number(line.jewelry_unit_price)]);
+        const previous=snapshot(beforeItems);
+        const next=snapshot(pendingItems);
+        if(JSON.stringify(previous)!==JSON.stringify(next)){
+          if(locked.stock_deducted) throw new FinancialRuleError("Reabra o atendimento antes de trocar joias já baixadas.",409);
+          await tx.run("UPDATE inventory_reservations SET status='released',released_at=now() WHERE appointment_id=? AND status IN ('confirmed','active')",[locked.id]);
+          await recordAudit(tx,{req,module:"appointments",action:"jewelry_change",entityType:"appointment",entityId:locked.id,before:{items:previous},after:{items:next}});
+        }
         await replaceAppointmentItems(tx, req.params.id, pendingItems);
       }
       if (updates.length) {

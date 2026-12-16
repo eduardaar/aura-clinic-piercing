@@ -1,3 +1,4 @@
+import { elegantProductName } from "../catalog/catalogUtils";
 // Feature extraída de main.jsx durante a modularização. Comportamento preservado.
 import { useState } from "react";
 import { ArrowLeft } from "lucide-react";
@@ -145,7 +146,7 @@ export function PostCare({ onBack }) {
                 <div>
                   <span>{item.procedure}</span>
                   <br />
-                  <small>{item.piercing_region} · {item.jewelry_name || "sem joia"}</small>
+                  <small>{item.piercing_region} · {elegantProductName(item.jewelry_name) || "sem joia"}</small>
                 </div>
               )
             },
@@ -228,7 +229,7 @@ export function PostCareEditor({ item, onChanged }) {
       <dl>
         <div><dt>Procedimento</dt><dd>{item.procedure}</dd></div>
         <div><dt>Região</dt><dd>{item.piercing_region}</dd></div>
-        <div><dt>Joia</dt><dd>{item.jewelry_name || "sem joia"}</dd></div>
+        <div><dt>Joia</dt><dd>{elegantProductName(item.jewelry_name) || "sem joia"}</dd></div>
         <div><dt>Profissional</dt><dd>{item.professional_name}</dd></div>
         <div><dt>Vencimento</dt><dd>{formatDateWithYear(item.due_date)} ({item.reminder_day} dias)</dd></div>
       </dl>

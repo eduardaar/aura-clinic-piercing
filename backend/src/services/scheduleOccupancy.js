@@ -5,9 +5,8 @@ const releasedStatuses = ["cancelado", "recusado", "remarcado", "nao_compareceu"
 export const inactiveAppointments = `('${releasedStatuses.join("','")}')`;
 export const occupiesSchedule = (status) => !releasedStatuses.includes(status);
 
-export async function sharedScheduleEnabled(db) {
-  const setting = await db.get("SELECT value FROM catalog_settings WHERE key='agenda_shared_space'");
-  return setting?.value === "1";
+export async function sharedScheduleEnabled(_db) {
+  return true;
 }
 
 // Todas as origens de agendamento na mesma clínica conferem o espaço sob a mesma trava.
@@ -29,6 +28,10 @@ export function appointmentInterval(row) {
 
 export async function hasAppointmentOverlap(db, appointment, { shared = false, publicPendingOnly = false } = {}) {
   const { professional_id, appointment_date, appointment_time, id } = appointment;
+  if (await db.get(`SELECT 1 FROM schedule_blocks WHERE professional_id=? AND block_type <> 'special_hours'
+    AND (start_datetime::timestamp < ?::timestamp AND end_datetime::timestamp > ?::timestamp
+      OR is_full_day=1 AND ?::date BETWEEN start_datetime::date AND end_datetime::date) LIMIT 1`,
+    [professional_id, appointment_date+" "+appointmentEndTime(appointment), appointment_date+" "+appointment_time,appointment_date])) return true;
   const appointments = await db.all(
     `SELECT appointment_time,end_time,duration_minutes,service_rules_snapshot FROM appointments
      WHERE appointment_date=? AND (?::boolean OR professional_id=?) AND (?::int IS NULL OR id<>?::int)

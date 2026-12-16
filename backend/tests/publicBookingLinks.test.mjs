@@ -176,6 +176,7 @@ test("convite individual vence em 24 horas, é de uso único e aguarda confirma�
         ...body,
         full_name: "Outra Pessoa Cliente",
         whatsapp: "71999470002",
+        appointment_time: slots.json.slots.at(-1).time,
         professional_id: colleague.id,
       },
     });

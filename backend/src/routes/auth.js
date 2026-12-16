@@ -138,6 +138,7 @@ router.post("/api/login", loginLimiter, withDb(async (req, res, db) => {
     // tabela de cargos que precisaria andar em sincronia com esta aqui.
     user: {
       id: user.id, name: user.name, email: user.email, role: user.role, status: user.status,
+      professional_id:user.professional_id ?? null,
       access_profile_id: user.access_profile_id || null,
       permissions: effectivePermissions(authorizedUser),
       granted_permissions: authorizedUser.granted_permissions, denied_permissions: authorizedUser.denied_permissions
@@ -161,6 +162,7 @@ router.post("/api/auth/refresh", withDb(async (req, res, db) => {
     token: createToken(rotated.user, req.tenant, { sessionId: rotated.sessionId }),
     user: {
       id: rotated.user.id, name: rotated.user.name, email: rotated.user.email, role: rotated.user.role,
+      professional_id:rotated.user.professional_id ?? null,
       access_profile_id: rotated.user.access_profile_id || null,
       permissions: effectivePermissions(authorizedUser),
       granted_permissions: authorizedUser.granted_permissions, denied_permissions: authorizedUser.denied_permissions

@@ -45,11 +45,25 @@ test("profissional preenche e finaliza retorno passado com antecedência de 60 m
     assert.equal(saved.status, 200, JSON.stringify(saved.json));
     assert.equal(Number(saved.json.total_value), 100);
     assert.equal(Number(saved.json.remaining_value), 80);
+    const createAnother = () => api("/appointments",{method:"POST",body:{...body,appointment_time:"14:00"}});
+    const denied=await createAnother();
+    assert.equal(denied.status,409,JSON.stringify(denied.json));
+    assert.match(denied.json.error,/pendentes/);
+    assert.ok((await api("/appointments/pending-reviews")).json.some(row=>row.id===id && row.overdue));
+    const missing=await professionalApi(`/appointments/${id}/complete`,{method:"POST",body:{indicator_confirmed:true,payments:[]}});
+    assert.match(missing.json.error,/indicador químico/);
+    const indicator=await api(`/appointments/${id}/chemical-indicators`,{method:"POST",body:{identification:"Ciclo QA",result:"aprovado"}});
+    assert.equal(indicator.status,201,JSON.stringify(indicator.json));
+    const reset = await professionalApi(`/appointments/${id}`, {method:"PATCH", body:{status:"confirmado",started_at:null}});
+    assert.equal(reset.status,409);
+    const bypass=await professionalApi(`/appointments/${id}`,{method:"PATCH",body:{status:"atendido"}});
+    assert.match(bypass.json.error,/indicador químico/);
     const complete = await professionalApi(`/appointments/${id}/complete`, { method: "POST", body: {
-      clinical_notes: "Cicatrização adequada.", aftercare_notes: "Manter os cuidados orientados.", payments: [{ amount: 80, method: "Pix", status: "pago" }]
+      indicator_confirmed:true,clinical_notes: "Cicatrização adequada.", aftercare_notes: "Manter os cuidados orientados.", payments: [{ amount: 80, method: "Pix", status: "pago" }]
     } });
     assert.equal(complete.status, 200, JSON.stringify(complete.json));
     assert.equal(complete.json.status, "atendido");
+    assert.equal((await createAnother()).status,201);
     assert.equal(complete.json.appointment_date, past);
     assert.equal(String(complete.json.appointment_time).slice(0, 5), "10:00");
     assert.equal(Number(complete.json.remaining_value), 0);
@@ -58,6 +72,10 @@ test("profissional preenche e finaliza retorno passado com antecedência de 60 m
       assert.equal(execution.clinical_notes, "Cicatrização adequada.");
       assert.equal(execution.snapshot.appointment_date, past);
       assert.equal(localDate(new Date(execution.completed_at)), localDate());
+      const movements=await db.all("SELECT * FROM stock_movements WHERE appointment_id=?",[id]);
+      assert.equal(movements.length,1);
+      assert.equal(movements[0].appointment_professional_id,professional.json.id);
+      assert.equal(movements[0].appointment_client_id,appointment.client_id);
       const stock = await db.get("SELECT quantity FROM jewelry_inventory WHERE id=?", [product.json.id]);
       assert.equal(Number(stock.quantity), 3);
       const paid = await db.get("SELECT SUM(amount) AS total FROM payments WHERE appointment_id=? AND status IN ('pago','confirmado')", [id]);
@@ -81,5 +99,25 @@ test("profissional preenche e finaliza retorno passado com antecedência de 60 m
     }
   } finally {
     await deleteTenant(platformToken, clinic.tenant.id, clinic.slug);
+  }
+});
+
+test("baixa preserva reserva de terceiros e exige escolha entre SKUs distintos", async () => {
+  const { deductJewelryStock } = await import("../src/services/appointments.js");
+  for (const ambiguous of [false, true]) {
+    const db = {
+      get: async sql => {
+        if (sql.includes("FROM appointments")) return { id: 1 };
+        if (sql.includes("composition_kind")) return null;
+        if (sql.includes("FROM jewelry_inventory")) return { id: 2, quantity: 1 };
+        if (sql.includes("FROM inventory_reservations")) return { units: 1 };
+        if (sql.includes("FROM jewelry_variants")) return null;
+        assert.fail(sql);
+      },
+      all: async sql => sql.includes("appointment_items") ? [{ jewelry_id: 2, quantity: 1 }]
+        : ambiguous ? [{ id: 4 }, { id: 5 }] : [],
+      run: async sql => assert.match(sql, /^UPDATE inventory_reservations/),
+    };
+    await assert.rejects(deductJewelryStock(db, 1), ambiguous ? /Escolha a variação/ : /Estoque reservado/);
   }
 });

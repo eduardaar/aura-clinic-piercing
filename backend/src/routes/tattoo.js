@@ -1,3 +1,5 @@
+import { assertCanSchedule,pendingReviews,reviewIndicator } from "../services/completionReview.js";
+import { insertIndicator } from "../services/chemicalIndicators.js";
 import { Router } from "express";
 import { withDb } from "../middleware/withDb.js";
 import { cancelAppointmentWithResolution } from "../services/appointmentCancellations.js";
@@ -36,7 +38,7 @@ const router = Router();
 const root = "/api/tattoo";
 const closed = new Set(["atendido", "cancelado", "nao_compareceu"]);
 const sessionColumns = `a.id, a.client_id, a.tattoo_project_id, a.procedure, a.description, a.piercing_region,
-  a.appointment_date, a.appointment_time, a.duration_minutes, a.tattoo_executed_minutes, a.end_time, a.total_value, a.deposit_value,
+  (SELECT name FROM professionals WHERE id=a.professional_id) AS professional_name,(SELECT calendar_color FROM professionals WHERE id=a.professional_id) AS calendar_color, a.appointment_date, a.appointment_time, a.duration_minutes, a.tattoo_executed_minutes, a.end_time, a.total_value, a.deposit_value,
   a.deposit_status, a.remaining_value, a.notes, a.status, p.name AS project_name, c.full_name AS client_name`;
 const sessionFrom = `appointments a JOIN tattoo_projects p ON p.id = a.tattoo_project_id
   JOIN clients c ON c.id = a.client_id`;
@@ -190,7 +192,7 @@ router.get(
     const shared = await sharedScheduleEnabled(db);
     const sharedItems = shared ? await db.all(
       `SELECT a.id, a.appointment_date, a.appointment_time, a.end_time, a.duration_minutes,
-        p.name AS professional_name
+        p.name AS professional_name,p.calendar_color
       FROM appointments a JOIN professionals p ON p.id = a.professional_id
       WHERE a.appointment_date BETWEEN ? AND ? AND a.status NOT IN ${inactiveAppointments}
         AND (a.professional_id <> ? OR a.tattoo_project_id IS NULL)
@@ -199,9 +201,11 @@ router.get(
     ) : [];
     res.set("Cache-Control", "private, no-store");
     res.json({
+      pending: await db.all(`SELECT ${sessionColumns} FROM ${sessionFrom} WHERE a.professional_id=? AND a.status='em_atendimento' ORDER BY a.appointment_date`,[professional.id]),
+      reviews: await pendingReviews(db,professional.id),
       items: await listSessions(db, professional.id, from, to),
-      shared_items: sharedItems.map(({ duration_minutes, ...item }) => ({
-        ...item, end_time: appointmentEndTime({ ...item, duration_minutes }),
+      shared_items: sharedItems.map(item => ({
+        ...item, end_time: appointmentEndTime(item),
       })),
       blocks,
       hours,
@@ -369,6 +373,7 @@ router.post(
         [professional.id, clientId],
       );
       if (!link) throw new FinancialRuleError("Selecione um cliente ativo vinculado ao profissional.", 404);
+      await assertCanSchedule(tx,professional.id,req.user);
       await checkTattooTime(tx, professional.id, input.date, input.time, input.endTime, { shared });
       let projectId = positiveId(body.project_id);
       if (body.project_id && !projectId) throw new FinancialRuleError("Projeto inválido.");
@@ -429,6 +434,8 @@ router.patch(
       const appointment = await tattooAppointment(tx, req.params.id, professional.id, true);
       checkOpen(appointment);
       const input = sessionInput(req.body || {}, appointment);
+      if(appointment.status==="em_atendimento" && req.user.role!=="admin" && (input.date!==appointment.appointment_date || input.time!==appointment.appointment_time))
+        throw new FinancialRuleError("Finalize a sessão iniciada ou solicite a correção à administração.",409);
       if (input.amount < Number(appointment.deposit_value))
         throw new FinancialRuleError("O valor não pode ficar abaixo do sinal pago.");
       if (input.date !== appointment.appointment_date || input.time !== appointment.appointment_time ||
@@ -476,6 +483,16 @@ router.post(
   }),
 );
 
+router.post(`${root}/sessions/:id/start`,tattooRoute(async(req,res,db,professional)=>{
+  await db.transaction(async tx=>{
+    const appointment=await tattooAppointment(tx,req.params.id,professional.id,true);
+    checkOpen(appointment);
+    await tx.run("UPDATE appointments SET status='em_atendimento',started_at=coalesce(started_at,?) WHERE id=?",[new Date().toISOString(),appointment.id]);
+    await auditSession(tx,req,appointment.id,"start");
+  });
+  res.json({ok:true});
+}));
+
 router.post(
   `${root}/sessions/:id/complete`,
   tattooRoute(async (req, res, db, professional) => {
@@ -488,6 +505,12 @@ router.post(
         !(await requireFeature(req, res, "basic_finance"))
       )
         return null;
+      if (!await tx.get("SELECT 1 FROM tattoo_anamnesis_versions WHERE appointment_id=? AND professional_id=? AND client_id=? AND signed_at IS NOT NULL AND snapshot->'professional_signature' IS NOT NULL",
+        [appointment.id,professional.id,appointment.client_id])) throw new FinancialRuleError("Conclua a anamnese desta sessão com as assinaturas obrigatórias.",409);
+      if(!String(req.body.indicator || "").trim() || req.body.indicator_confirmed!==true)
+        throw new FinancialRuleError("Identifique e confirme o indicador químico.",409);
+      await insertIndicator(tx,{appointmentId:appointment.id,body:{identification:req.body.indicator,result:"aprovado"},req});
+      await reviewIndicator(tx,req,appointment);
       const execution = await finishTattooSession(tx, appointment, req.body || {}, req);
       await auditSession(tx, req, appointment.id, "complete");
       return { id: execution.id };

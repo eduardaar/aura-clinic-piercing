@@ -4,7 +4,7 @@
 // dupla contagem e CSV financeiro sem duplicar venda × pagamento.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { createTenant, loginTenant, req } from "./helpers.mjs";
+import { createTenant, loginTenant, requestWithClinicalFixture as req } from "./helpers.mjs";
 import { withTenantSchema } from "../src/db/tenantSession.js";
 import { deprovisionTenant } from "../src/services/tenants.js";
 import { localDate } from "../src/services/utils.js";
@@ -71,6 +71,12 @@ before(async () => {
   // Um atendimento finalizado para cada profissional, com comissão gravada.
   const a1 = await createAppointment({ professionalId: ctx.p1, time: "09:00", fullName: "Cliente Relatório Um", whatsapp: "11944440001", items: [{ service_id: ctx.serviceId, procedure_price: 100, region: "Lóbulo" }] });
   const a2 = await createAppointment({ professionalId: ctx.p2, time: "10:00", fullName: "Cliente Relatório Dois", whatsapp: "11944440002", items: [{ service_id: ctx.serviceId, procedure_price: 200, region: "Lóbulo" }] });
+  const indicator = await api(`/appointments/${a1.id}/chemical-indicators`, {
+    method: "POST",
+    body: { procedure_name: "Lóbulo Relatório", indicator_type: "Classe 4 — multiparâmetro", indicator_brand: "Marca QA", indicator_lot: "LOTE-REL-1", indicator_date: HOJE, identification: "Ciclo 7", result: "aprovado" }
+  });
+  assert.equal(indicator.status, 201, JSON.stringify(indicator.json));
+
   await complete(a1.id, [{ amount: 100, method: "Pix", status: "pago" }]);
   await complete(a2.id, [{ amount: 200, method: "Pix", status: "pago" }]);
   for (const id of [a1.id, a2.id]) {
@@ -171,12 +177,6 @@ test("desempenho por profissional: faturamento das execuções e comissão dos l
 });
 
 test("indicadores químicos: relatório próprio e biossegurança leem execução + indicador", async () => {
-  const created = await api(`/appointments/${ctx.a1.id}/chemical-indicators`, {
-    method: "POST",
-    body: { procedure_name: "Lóbulo Relatório", indicator_type: "Classe 4 — multiparâmetro", indicator_brand: "Marca QA", indicator_lot: "LOTE-REL-1", indicator_date: HOJE, identification: "Ciclo 7", result: "aprovado" }
-  });
-  assert.equal(created.status, 201, JSON.stringify(created.json));
-
   const report = await api(`/reports/chemical_indicators?${range}`);
   assert.equal(report.status, 200, JSON.stringify(report.json));
   const row = report.json.rows.find((item) => Number(item.appointment_id) === Number(ctx.a1.id));
@@ -189,7 +189,8 @@ test("indicadores químicos: relatório próprio e biossegurança leem execuçã
   assert.equal(row.status, "ativo");
   assert.equal(row.professional, "Piercer Relatório Um");
   assert.equal((await api(`/reports/chemical_indicators?${range}&result=reprovado`)).json.rows.length, 0);
-  assert.equal((await api(`/reports/chemical_indicators?${range}&professional_id=${ctx.p2}`)).json.rows.length, 0);
+  const filtered=(await api(`/reports/chemical_indicators?${range}&professional_id=${ctx.p2}`)).json.rows;
+  assert.deepEqual(filtered.map(row=>Number(row.appointment_id)),[ctx.a2.id]);
 
   const biosafety = await api(`/reports/biosafety?${range}`);
   assert.equal(biosafety.status, 200, JSON.stringify(biosafety.json));
@@ -198,7 +199,7 @@ test("indicadores químicos: relatório próprio e biossegurança leem execuçã
   assert.equal(Number(execution.indicators), 1);
   assert.equal(Number(execution.indicators_approved), 1);
   assert.equal(execution.indicator_lots, "LOTE-REL-1");
-  assert.ok(biosafety.json.rows.some((item) => Number(item.appointment_id) === Number(ctx.a2.id) && Number(item.indicators) === 0), "execução sem indicador também aparece (lacuna visível)");
+  assert.ok(biosafety.json.rows.some((item) => Number(item.appointment_id) === Number(ctx.a2.id) && Number(item.indicators) === 1), "segundo atendimento registra o próprio indicador");
 });
 
 test("ajustes de valor: relatório discrimina tipo, valor, motivo, usuário e situação", async () => {

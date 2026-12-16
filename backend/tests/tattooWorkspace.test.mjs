@@ -179,7 +179,7 @@ test("agenda compartilhada mostra só ocupação de colegas e impede colisões n
     client_id: client.id, notes: "Observação restrita",
   };
   const existing = await expect("/appointments", piercer, 201, "POST", appointment);
-  assert.deepEqual((await expect(agendaPath, artist, 200)).shared_items, []);
+  assert.equal((await expect(agendaPath, artist, 200)).shared_items.length, 1);
   await withTenantSchema(clinic.tenant.id, (db) => db.run(
     "INSERT INTO catalog_settings (key,value) VALUES ('agenda_shared_space','1')",
   ));
@@ -187,7 +187,7 @@ test("agenda compartilhada mostra só ocupação de colegas e impede colisões n
     const agenda = await expect(agendaPath, artist, 200);
     assert.deepEqual(agenda.shared_items, [{
       id: existing.id, appointment_date: sharedDate, appointment_time: "10:00",
-      end_time: "11:00", professional_name: "Piercer QA",
+      end_time: "11:00", duration_minutes:60, professional_name: "Piercer QA", calendar_color: agenda.shared_items[0].calendar_color,
     }]);
     assert.deepEqual(agenda.items, []);
     await expect(`/tattoo/sessions/${existing.id}`, artist, 404, "PATCH", { notes: "Não altera" });
@@ -241,7 +241,25 @@ test("agenda compartilhada mostra só ocupação de colegas e impede colisões n
 });
 
 test("conclui sem estoque e baixa o saldo em pagamentos parciais rastreáveis", async () => {
+  const pathToSession="/tattoo/sessions/"+sessionId;
+  await expect(pathToSession+"/complete",artist,409,"POST",{});
+  const {item}=await expect(pathToSession+"/anamnesis",artist,201,"POST",{});
+  const signedBody={
+    ...item.draft,revision:item.revision,template_version:1,accepted:true,
+    personal:{...item.draft.personal,full_name:"Cliente compartilhada",cpf:"11144477735",birth_date:"2010-12-31"},
+    answers:item.draft.answers.map(answer=>({...answer,answer:false})),
+    guardian:{name:"Pessoa Responsável",relationship:"Mãe",rg:"1234567",present:true},
+    guardian_signature:[[[80,280],[480,755],[830,380]]],
+    professional_signature:[[[60,210],[400,750],[800,350]]],
+    signature:[[[50,200],[410,700],[850,300]]]
+  };
+  const sign="/tattoo/clients/"+clientId+"/anamneses/"+item.id+"/sign";
+  for(const invalid of [{guardian:null},{guardian:{...signedBody.guardian,present:false}},{guardian_signature:[]},{professional_signature:[]}])
+    await expect(sign,artist,400,"POST",{...signedBody,...invalid});
+  await expect(sign,artist,200,"POST",signedBody);
+  await expect(pathToSession+"/complete",artist,409,"POST",{});
   const execution = await expect(`/tattoo/sessions/${sessionId}/complete`, artist, 200, "POST", {
+    indicator:"Ciclo QA",indicator_confirmed:true,
     amount: 150,
     method: "Dinheiro",
     executed_minutes: 155,
@@ -323,6 +341,7 @@ test("rascunho, assinatura, histórico e PDF da tatuagem funcionam com acesso re
     procedure: { region: "Antebraço", description: "Flores e linhas finas", value: "320,00" },
     accepted: false,
     image: { internal: true, publicity: false },
+    professional_signature: [[[60, 210], [400, 750], [800, 350]]],
     signature: [[[50, 200], [410, 700], [850, 300]]],
   };
   await expect(sign, artist, 400, "POST", complete);
@@ -332,6 +351,7 @@ test("rascunho, assinatura, histórico e PDF da tatuagem funcionam com acesso re
   await expect(sign, artist, 400, "POST", { ...complete, personal: { ...complete.personal, cpf: "12345678900" } });
   await expect(sign, artist, 400, "POST", { ...complete, signature: [[[50, 50], [50, 50]]] });
   await expect(sign, artist, 409, "POST", { ...complete, template_version: 2 });
+  await expect(sign, artist, 400, "POST", { ...complete, professional_signature: [] });
   const signed = (await expect(sign, artist, 200, "POST", complete)).item;
   assert.equal(signed.snapshot.age, tattooAge("1990-12-03"));
   assert.equal(signed.snapshot.personal.age, undefined);
@@ -371,4 +391,17 @@ test("rascunho, assinatura, histórico e PDF da tatuagem funcionam com acesso re
   ));
   assert.ok(audit.some((event) => event.action === "anamnesis_export"));
   assert.ok(audit.every((event) => event.after_data === null && event.metadata === null));
+});
+
+test("idade segue aniversário e responsável admite CPF ou RG",async()=>{
+  const {normalizeTattooAnamnesis,tattooAnamnesisTemplate}=await import("../src/services/tattooAnamnesis.js");
+  const options={signing:true,today:"2026-12-16"};
+  const form={personal:{full_name:"Nome Teste",cpf:"52998224725",birth_date:"2008-12-17",age:30},accepted:true,
+    answers:tattooAnamnesisTemplate.questions.map(({key})=>({key,answer:false})),
+    guardian:{name:"Nome Responsável",relationship:"Mãe",present:true,cpf:"11144477735"}};
+  assert.equal(normalizeTattooAnamnesis(form,options).age,17);
+  assert.equal(normalizeTattooAnamnesis({...form,personal:{...form.personal,birth_date:"2010-12-16"},guardian:{...form.guardian,cpf:"",rg:"1234567"}},options).age,16);
+  assert.throws(()=>normalizeTattooAnamnesis({...form,guardian:{...form.guardian,cpf:""}},options),/CPF válido ou RG/);
+  assert.throws(()=>normalizeTattooAnamnesis({...form,personal:{...form.personal,birth_date:""}},options),/nascimento/);
+  assert.equal(normalizeTattooAnamnesis({...form,personal:{...form.personal,birth_date:"2008-12-16"}},options).guardian,null);
 });

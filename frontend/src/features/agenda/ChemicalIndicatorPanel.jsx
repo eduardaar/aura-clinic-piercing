@@ -1,3 +1,4 @@
+import { elegantProductName } from "../catalog/catalogUtils";
 // Indicador químico de esterilização registrado por procedimento realizado.
 //
 // As props dos dois componentes exportados são o contrato usado por Agenda.jsx
@@ -93,7 +94,7 @@ function procedureLabel(procedure) {
 }
 
 function jewelryLabel(item) {
-  const name = text(item?.jewelry_name || item?.jewelry);
+  const name = elegantProductName(text(item?.jewelry_name || item?.jewelry));
   const variant = text(item?.jewelry_variation_name || item?.jewelry_variant_name || item?.variant_name);
   if (!name) return "";
   return variant ? `${name} (${variant})` : name;
@@ -199,6 +200,7 @@ function IndicatorFacts({ indicator, onOpenPhoto }) {
         <div><dt>Resultado</dt><dd><StatusBadge tone={RESULT_TONES[result] || "neutral"}>{INDICATOR_RESULT_LABELS[result] || result}</StatusBadge></dd></div>
       </dl>
       {indicator?.notes && <p className="chem-notes">{indicator.notes}</p>}
+      {indicator.crop_url && <button type="button" className="chem-photo-button" onClick={()=>onOpenPhoto({...indicator,photo_url:indicator.crop_url})}><SecureImage src={indicator.crop_url} alt="Recorte da etiqueta" className="chem-photo-thumb"/>Ver recorte</button>}
       {src ? (
         <button type="button" className="chem-photo-button" onClick={() => onOpenPhoto(indicator)} aria-label="Ampliar foto da etiqueta do indicador">
           <SecureImage src={src} alt="Etiqueta do indicador químico" className="chem-photo-thumb" />
@@ -234,9 +236,9 @@ function PhotoModal({ indicator, onClose }) {
 /**
  * Painel do atendimento: lista os procedimentos do agendamento e permite
  * registrar/anular indicadores (com foto da etiqueta) por procedimento.
- * @param {{ appointment: Record<string, any> | null, canEdit?: boolean }} props
+ * @param {{ appointment: Record<string, any> | null, canEdit?: boolean, onReviewChange?: (key:string)=>void }} props
  */
-export function ChemicalIndicatorPanel({ appointment, canEdit = false }) {
+export function ChemicalIndicatorPanel({ appointment, canEdit = false,onReviewChange=undefined }) {
   const appointmentId = appointment?.id;
   const [state, setState] = useState(/** @type {{ appointmentId: any, loading: boolean, error: string, procedures: any[], indicators: any[] }} */ ({ appointmentId, loading: true, error: "", procedures: [], indicators: [] }));
   const [registering, setRegistering] = useState(/** @type {any} */ (null));
@@ -274,6 +276,12 @@ export function ChemicalIndicatorPanel({ appointment, canEdit = false }) {
     void reloadKey;
     load();
   }, [load, reloadKey]);
+
+  useEffect(()=>{
+    const active=state.indicators.filter(row=>!row.is_voided && row.status!=="anulado");
+    const ready=state.appointmentId===appointmentId && !state.error && !state.loading && active.length && active.every(row=>row.result==="aprovado");
+    onReviewChange?.(ready ? appointmentId+":"+active.map(row=>row.id).join(",") : "");
+  },[state,appointmentId,onReviewChange]);
 
   if (!appointment) return null;
 
@@ -389,6 +397,7 @@ function RegisterIndicatorModal({ appointmentId, group, onClose, onSaved }) {
   const formId = `chem-register-${useId().replace(/:/g, "")}`;
   const [form, setForm] = useState(emptyForm);
   const [photo, setPhoto] = useState(/** @type {File | null} */ (null));
+  const [margins,setMargins]=useState([0,0,0,0]);
   const [preview, setPreview] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -415,6 +424,7 @@ function RegisterIndicatorModal({ appointmentId, group, onClose, onSaved }) {
   }, [photo]);
 
   function choosePhoto(file) {
+    setMargins([0,0,0,0]);
     setError("");
     if (!file) return setPhoto(null);
     if (file.type && !PHOTO_TYPES.includes(file.type)) {
@@ -467,6 +477,18 @@ function RegisterIndicatorModal({ appointmentId, group, onClose, onSaved }) {
       if (value) body.append(key, value);
     }
     if (photo) body.append("photo", photo);
+    if(photo && margins.some(Boolean)){
+      try {
+        const image=new Image();
+        image.src=preview;
+        await image.decode();
+        const canvas=document.createElement("canvas");
+        drawCrop(canvas,image,margins);
+        const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",0.92));
+        if(!blob) throw new Error();
+        body.append("crop",blob,"recorte.jpg");
+      }catch{setSaving(false);setError("Não foi possível recortar a etiqueta.");return;}
+    }
     setError("");
     setSaving(true);
     try {
@@ -527,15 +549,30 @@ function RegisterIndicatorModal({ appointmentId, group, onClose, onSaved }) {
             <input
               key={fileInputKey}
               type="file"
-              accept="image/*"
-              capture="environment"
+              accept="image/*" capture="environment"
               onChange={(event) => choosePhoto(event.target.files?.[0] || null)}
             />
-            <small className="chem-muted">JPG, PNG ou WebP, até 6 MB. No celular, abre a câmera.</small>
+            <small className="chem-muted">JPG, PNG ou WebP, até 6 MB. No celular, use a câmera ou selecione uma foto.</small>
+          </label>
+          <label className="chem-file-field">
+            Selecionar da galeria
+            <input type="file" key={"gallery-"+fileInputKey} accept="image/jpeg,image/png,image/webp" onChange={event=>choosePhoto(event.target.files?.[0] || null)}/>
           </label>
           {photo && (
             <div className="chem-photo-preview">
               {preview && <img src={preview} alt="Pré-visualização da etiqueta" />}
+              {preview && <fieldset className="crop-controls">
+                <legend>Recortar etiqueta</legend>
+                {["Esquerda","Topo","Direita","Base"].map((label,i)=><label key={label}>{label} {margins[i]}%
+                  <input type="range" min="0" max={98-margins[(i+2)%4]} value={margins[i]} onChange={e=>setMargins(margins.map((n,j)=>i===j?Number(e.target.value):n))}/>
+                </label>)}
+                <div className="section-inline-header">
+                  <Button variant="secondary" onClick={()=>setMargins(margins.map((n,i)=>n+Math.min(5,Math.floor((98-n-margins[(i+2)%4])/2))))}>Ampliar</Button>
+                  <Button variant="secondary" onClick={()=>setMargins(margins.map(n=>Math.max(0,n-5)))}>Reduzir</Button>
+                </div>
+                <CropPreview src={preview} margins={margins}/>
+                <Button variant="ghost" onClick={()=>setMargins([0,0,0,0])}>Refazer recorte</Button>
+              </fieldset>}
               <span>{photo.name}</span>
               <Button variant="ghost" onClick={() => { setPhoto(null); setFileInputKey((key) => key + 1); }}>Remover foto</Button>
             </div>
@@ -755,4 +792,21 @@ export function ChemicalIndicatorHistory({ clientId, appointmentId, compact = fa
       <PhotoModal indicator={viewingPhoto} onClose={() => setViewingPhoto(null)} />
     </div>
   );
+}
+
+function drawCrop(canvas,image,margins){
+  const [left,top,right,bottom]=margins;
+  const w=image.naturalWidth/100;
+  const h=image.naturalHeight/100;
+  canvas.width=Math.max(1,Math.round((100-left-right)*w));
+  canvas.height=Math.max(1,Math.round((100-top-bottom)*h));
+  canvas.getContext("2d").drawImage(image,left*w,top*h,canvas.width,canvas.height,0,0,canvas.width,canvas.height);
+}
+function CropPreview({src,margins}){
+  return <canvas style={{width:"100%",maxHeight:280,objectFit:"contain"}} ref={node=>{
+    if(!node)return;
+    const image=new Image();
+    image.onload=()=>drawCrop(node,image,margins);
+    image.src=src;
+  }}/>;
 }

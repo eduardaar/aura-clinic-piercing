@@ -1,6 +1,6 @@
 import { before, after, test } from "node:test";
 import assert from "node:assert/strict";
-import { createTenant, loginTenant, req } from "./helpers.mjs";
+import { createTenant, loginTenant, requestWithClinicalFixture as req } from "./helpers.mjs";
 import { withTenantSchema } from "../src/db/tenantSession.js";
 import { deprovisionTenant } from "../src/services/tenants.js";
 import { normalizeEntry } from "../src/services/financeLedger.js";

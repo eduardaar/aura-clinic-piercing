@@ -117,6 +117,7 @@ function indicatorForm(fields, { photo = false } = {}) {
   for (const [key, value] of Object.entries(fields)) {
     if (value !== undefined && value !== null) form.append(key, String(value));
   }
+  if (photo) form.append("crop",new Blob([PNG],{type:"image/png"}),"recorte.png");
   if (photo) form.append("photo", new Blob([PNG], { type: "image/png" }), "etiqueta.png");
   return form;
 }
@@ -235,6 +236,9 @@ test("registro com foto (multipart) grava retrato do procedimento e a foto é li
   assert.match(indicator.photo_url, /^\/api\/private-files\/[a-f0-9]+\.webp$/);
   assert.equal(created.json.indicators.length, 1, "a resposta já traz o painel atualizado");
   assert.equal(created.json.procedures.length, 2);
+  assert.ok(indicator.crop_url?.startsWith("/api/private-files/"));
+  assert.notEqual(indicator.crop_url,indicator.photo_url);
+  assert.equal((await api(indicator.crop_url.slice(4))).status,200);
   ctx.photoIndicator = indicator;
 
   const stored = await tenantDb((db) => db.get("SELECT purpose, uploaded_by FROM private_files WHERE filename=?", [indicator.photo_filename]));
@@ -303,6 +307,7 @@ test("permissões: recepção vê o painel sem a foto, mas não registra nem anu
   assert.equal(panel.status, 200, JSON.stringify(panel.json));
   const withPhoto = panel.json.indicators.find((item) => item.id === ctx.photoIndicator.id);
   assert.equal(withPhoto.has_photo, true);
+  assert.equal(withPhoto.crop_url,null);
   assert.equal(withPhoto.photo_url, null);
 
   const create = await as("reception", `/appointments/${ctx.appointment.id}/chemical-indicators`, {
@@ -425,6 +430,7 @@ test("histórico do cliente vem do atendimento mais recente para o mais antigo",
 });
 
 test("atendimento cancelado ou sem comparecimento não recebe indicador (409)", async () => {
+  const before = await tenantDb((db) => db.get("SELECT COUNT(*)::int AS total FROM private_files WHERE purpose='chemical_indicator'"));
   const cancelled = await createAppointment({ clientId: ctx.clientId, fullName: "Cliente Indicador", whatsapp: "11988887701", date: "2026-09-22", time: "09:00" });
   for (const status of ["cancelado", "nao_compareceu"]) {
     await tenantDb((db) => db.run("UPDATE appointments SET status=? WHERE id=?", [status, cancelled.id]));
@@ -434,7 +440,7 @@ test("atendimento cancelado ou sem comparecimento não recebe indicador (409)", 
     assert.equal(blocked.status, 409, `${status}: ${JSON.stringify(blocked.json)}`);
   }
   const files = await tenantDb((db) => db.get("SELECT COUNT(*)::int AS total FROM private_files WHERE purpose='chemical_indicator'"));
-  assert.equal(files.total, 1, "foto recusada não é registrada no cofre");
+  assert.equal(files.total, before.total, "foto recusada não é registrada no cofre");
 });
 
 test("execução existente vincula na hora; linkIndicatorsToExecution vincula os pendentes", async () => {

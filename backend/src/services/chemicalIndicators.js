@@ -175,10 +175,11 @@ const INDICATOR_SELECT = `
 export function serializeIndicator(row, { canViewPhoto = true } = {}) {
   if (!row) return null;
   const hasPhoto = Boolean(row.photo_filename);
-  const { photo_filename: photoFilename, ...rest } = row;
+  const { crop_filename,photo_filename: photoFilename, ...rest } = row;
   return {
     ...rest,
     photo_filename: canViewPhoto ? photoFilename || null : null,
+    crop_url: canViewPhoto && crop_filename ? "/api/private-files/"+crop_filename : null,
     has_photo: hasPhoto,
     photo_url: hasPhoto && canViewPhoto ? `/api/private-files/${photoFilename}` : null,
     is_voided: row.status === "anulado"
@@ -283,10 +284,12 @@ export async function getAppointmentChemicalIndicators(db, appointmentId, { canV
  * `parseUpload`; ele só é gravado no cofre DEPOIS de o atendimento e o
  * procedimento terem sido validados, para recusa não deixar arquivo órfão.
  */
-export async function createChemicalIndicator(db, { appointmentId, body = {}, file = null, req = null }) {
+export async function createChemicalIndicator(db, args) {
+  return db.transaction(tx=>insertIndicator(tx,args));
+}
+export async function insertIndicator(tx, { appointmentId, body = {}, file = null, req = null }) {
   const input = normalizeChemicalIndicatorInput(body, { hasPhoto: Boolean(file) });
   const userId = req?.user?.id || null;
-  return db.transaction(async (tx) => {
     // Trava o atendimento: um cancelamento concorrente não pode passar entre a
     // checagem de status e a gravação do indicador.
     const appointment = await loadAppointment(tx, appointmentId, { lock: true });
@@ -337,6 +340,11 @@ export async function createChemicalIndicator(db, { appointmentId, body = {}, fi
         input.indicator_date, input.identification || null, input.result, photoFilename, input.notes || null, userId
       ]
     );
+    const crop=req?.files?.crop?.[0];
+    if(crop && file){
+      await registerPrivateFiles(tx,crop,CHEMICAL_INDICATOR_PHOTO_PURPOSE,userId);
+      await tx.run("UPDATE procedure_chemical_indicators SET crop_filename=? WHERE id=?",[crop.filename,inserted.returnedId]);
+    }
     const row = await tx.get(`${INDICATOR_SELECT} WHERE pci.id = ?`, [inserted.returnedId]);
     await recordAudit(tx, {
       req, module: "clinical", action: "chemical_indicator_create", entityType: "chemical_indicator", entityId: row.id,
@@ -346,7 +354,6 @@ export async function createChemicalIndicator(db, { appointmentId, body = {}, fi
       severity: appointment.status === "atendido" ? "warning" : "info"
     });
     return serializeIndicator(row);
-  });
 }
 
 const comparableName = (value) => String(value ?? "").normalize("NFC").trim().toLocaleLowerCase("pt-BR");

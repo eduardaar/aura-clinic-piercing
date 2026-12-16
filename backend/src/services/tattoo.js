@@ -157,7 +157,7 @@ export async function checkTattooTime(db, professionalId, date, start, end, { ex
     id: excludeId, professional_id: professionalId, appointment_date: date, appointment_time: start, end_time: end,
   }, { shared });
   if (appointment) throw new FinancialRuleError(
-    shared ? "O espaço compartilhado já está ocupado nesse horário." : "O horário coincide com outro atendimento.",
+    shared ? "Este horário já está ocupado por outro atendimento. Selecione um horário disponível." : "O horário coincide com outro atendimento.",
     409,
   );
   const block =

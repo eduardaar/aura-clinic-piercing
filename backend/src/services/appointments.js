@@ -57,7 +57,7 @@ export async function listAppointments(db, where = "", params = [], paging = nul
   const page = limitOffset(paging);
   const orderBy = paging?.orderBy || "ORDER BY a.appointment_date, a.appointment_time";
   const rows = await db.all(`
-    SELECT a.*, c.full_name, c.whatsapp, c.instagram, p.name AS professional_name,
+    SELECT a.*, c.full_name, c.whatsapp, c.instagram, p.name AS professional_name,p.calendar_color,
       j.name AS jewelry_name, j.photo_url AS jewelry_photo,
       v.variation_name AS jewelry_variation_name, v.sku AS jewelry_variant_sku,
       s.name AS service_name,
@@ -125,7 +125,9 @@ export async function normalizeAppointmentItems(db, body = {}) {
       ? (raw.jewelry_unit_price ?? raw.unit_price ?? variant?.sale_value ?? jewelry?.sale_value ?? body.jewelry_value ?? 0)
       : raw.jewelry_unit_price || raw.unit_price || variant?.sale_value || jewelry?.sale_value || body.jewelry_value || 0;
     const jewelryUnitPrice = jewelryId ? parseMoneyInputCents(jewelryValue, "O valor da joia") / 100 : 0;
-    const duration = Number(raw.duration_minutes || procedure?.duration_minutes || service?.duration_minutes || body.duration_minutes || 0);
+    const duration = submittedItems.length && !serviceId && !procedureId && jewelryId && Number(raw.duration_minutes)===0
+      ? 0 : Number(raw.duration_minutes || procedure?.duration_minutes || service?.duration_minutes || body.duration_minutes || 0);
+    if(!Number.isSafeInteger(duration) || duration<0 || duration>1440) throw new Error("Duração do item inválida.");
     const operationalRequirements = resolveOperationalRequirements({ clinic: clinicOperationalSettings, service: service || {}, variation: procedure });
     const compatibleJewelryIds = serviceId ? (await db.all("SELECT inventory_item_id FROM service_compatible_inventory_items WHERE service_id=? ORDER BY inventory_item_id", [serviceId])).map((item) => item.inventory_item_id) : [];
     const serviceRulesSnapshot = { ...resolveServiceRules(service || {}, procedure), operational_requirements: operationalRequirements, category: service?.category || null, body_area: service?.body_area || null, compatible_jewelry_ids: compatibleJewelryIds };
@@ -700,6 +702,7 @@ export async function deductJewelryStock(db, appointmentId, userId = null) {
   const appointment = await db.get("SELECT * FROM appointments WHERE id = ? FOR UPDATE", [appointmentId]);
   if (!appointment || appointment.stock_deducted) return;
   const items = await appointmentStockItems(db, appointment);
+  await db.run("UPDATE inventory_reservations SET status='released',released_at=now() WHERE appointment_id=? AND status IN ('confirmed','active')",[appointment.id]);
   if (!items.length) {
     await db.run("UPDATE appointments SET stock_deducted = 1 WHERE id = ?", [appointmentId]);
     return;
@@ -713,11 +716,12 @@ export async function deductJewelryStock(db, appointmentId, userId = null) {
     if (hasComposition && await consumeJewelryComposition(db, appointment, item, userId)) continue;
     let variantId = item.jewelry_variant_id;
     if (!variantId) {
-      const firstAvailable = await db.get(
-        "SELECT id FROM jewelry_variants WHERE jewelry_id = ? AND is_active = 1 AND quantity > 0 ORDER BY id LIMIT 1",
+      const choices = await db.all(
+        "SELECT id FROM jewelry_variants WHERE jewelry_id = ? AND is_active = 1 ORDER BY id LIMIT 2",
         [item.jewelry_id]
       );
-      variantId = firstAvailable?.id;
+      if (choices.length > 1) throw new Error("Escolha a variação da joia antes de finalizar o atendimento.");
+      variantId = choices[0]?.id;
     }
     const quantity = Math.max(1, Number(item.quantity || 1));
     if (!variantId) {
@@ -726,11 +730,16 @@ export async function deductJewelryStock(db, appointmentId, userId = null) {
         "SELECT id FROM jewelry_variants WHERE jewelry_id=? AND is_active=1 LIMIT 1", [item.jewelry_id],
       )) throw new Error(`Estoque insuficiente para concluir o atendimento #${appointmentId}.`);
       const nextQuantity = Number(product.quantity) - quantity;
+      const held = await db.get(
+        "SELECT COALESCE(SUM(quantity),0) AS units FROM inventory_reservations WHERE jewelry_id=? AND jewelry_variant_id IS NULL AND status='active' AND expires_at>now()",
+        [product.id]
+      );
+      if (nextQuantity < Number(held.units)) throw new Error("Estoque reservado para outro atendimento.");
       await db.run("UPDATE jewelry_inventory SET quantity=?, status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", [
         nextQuantity, variantStatus(nextQuantity, product.low_stock_threshold), product.id,
       ]);
-      await db.run("INSERT INTO stock_movements (jewelry_id, movement_type, quantity, notes) VALUES (?, 'Saida', ?, ?)", [
-        product.id, quantity, `Baixa automatica do atendimento #${appointmentId}`,
+      await db.run("INSERT INTO stock_movements (jewelry_id, movement_type, quantity, notes,appointment_id,appointment_client_id,appointment_professional_id,movement_date) VALUES (?, 'Saida', ?, ?,?,?,?,?)", [
+        product.id, quantity, `Baixa automatica do atendimento #${appointmentId}`,appointment.id,appointment.client_id,appointment.professional_id,localTimestamp(),
       ]);
       continue;
     }
@@ -738,7 +747,9 @@ export async function deductJewelryStock(db, appointmentId, userId = null) {
       variantId, item.jewelry_id,
     ]);
     if (!variant) throw new Error("A variação selecionada para o atendimento está indisponível.");
+    const held=await db.get("SELECT coalesce(sum(quantity),0) AS units FROM inventory_reservations WHERE jewelry_variant_id=? AND status='active' AND expires_at>now()",[variantId]);
     const nextQuantity = Number(variant.quantity || 0) - quantity;
+    if(nextQuantity>=0 && nextQuantity<Number(held.units)) throw new Error("Estoque reservado para outro atendimento.");
     if (nextQuantity < 0) {
       throw new Error(`Estoque insuficiente para concluir o atendimento #${appointmentId}: ${quantity} un. solicitada(s), ${Number(variant.quantity || 0)} disponível(is).`);
     }
@@ -747,8 +758,8 @@ export async function deductJewelryStock(db, appointmentId, userId = null) {
       [nextQuantity, variantStatus(nextQuantity, variant.low_stock_threshold), variantId]
     );
     await db.run(
-      "INSERT INTO stock_movements (jewelry_id, variant_id, movement_type, quantity, notes) VALUES (?, ?, 'Saida', ?, ?)",
-      [item.jewelry_id, variantId, quantity, `Baixa automatica do atendimento #${appointmentId}`]
+      "INSERT INTO stock_movements (jewelry_id, variant_id, movement_type, quantity, notes,appointment_id,appointment_client_id,appointment_professional_id,movement_date) VALUES (?, ?, 'Saida', ?, ?,?,?,?,?)",
+      [item.jewelry_id, variantId, quantity, `Baixa automatica do atendimento #${appointmentId}`,appointment.id,appointment.client_id,appointment.professional_id,localTimestamp()]
     );
     if (!item.jewelry_variant_id) {
       if (item.id) {
@@ -784,8 +795,8 @@ export async function restoreJewelryStock(db, appointmentId, userId = null) {
         [nextQuantity, variantStatus(nextQuantity, variant.low_stock_threshold), item.jewelry_variant_id]
       );
       await db.run(
-        "INSERT INTO stock_movements (jewelry_id, variant_id, movement_type, quantity, notes) VALUES (?, ?, 'Entrada', ?, ?)",
-        [item.jewelry_id, item.jewelry_variant_id, quantity, `Estorno da baixa do atendimento #${appointmentId}`]
+        "INSERT INTO stock_movements (jewelry_id, variant_id, movement_type, quantity, notes,appointment_id,appointment_client_id,appointment_professional_id,movement_date) VALUES (?, ?, 'Entrada', ?, ?,?,?,?,?)",
+        [item.jewelry_id, item.jewelry_variant_id, quantity, `Estorno da baixa do atendimento #${appointmentId}`,appointment.id,appointment.client_id,appointment.professional_id,localTimestamp()]
       );
       await syncProductInventory(db, item.jewelry_id);
       continue;
@@ -799,8 +810,8 @@ export async function restoreJewelryStock(db, appointmentId, userId = null) {
       [nextQuantity, variantStatus(nextQuantity, product.low_stock_threshold), item.jewelry_id]
     );
     await db.run(
-      "INSERT INTO stock_movements (jewelry_id, movement_type, quantity, notes) VALUES (?, 'Entrada', ?, ?)",
-      [item.jewelry_id, quantity, `Estorno da baixa do atendimento #${appointmentId}`]
+      "INSERT INTO stock_movements (jewelry_id, movement_type, quantity, notes,appointment_id,appointment_client_id,appointment_professional_id,movement_date) VALUES (?, 'Entrada', ?, ?,?,?,?,?)",
+      [item.jewelry_id, quantity, `Estorno da baixa do atendimento #${appointmentId}`,appointment.id,appointment.client_id,appointment.professional_id,localTimestamp()]
     );
   }
   await db.run("UPDATE appointments SET stock_deducted = 0 WHERE id = ?", [appointmentId]);

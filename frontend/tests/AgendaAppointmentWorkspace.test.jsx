@@ -32,7 +32,7 @@ vi.mock("../src/features/agenda/AppointmentValueAdjustments", () => ({
   AppointmentValueAdjustments: (props) => <div data-testid="value-adjustments" data-can-edit={String(Boolean(props.canEdit))} data-require-reason={String(Boolean(props.requireReason))} />,
 }));
 vi.mock("../src/features/agenda/ChemicalIndicatorPanel", () => ({
-  ChemicalIndicatorPanel: (props) => <div data-testid="chemical-panel" data-can-edit={String(Boolean(props.canEdit))} />,
+  ChemicalIndicatorPanel: (props) => <button type="button" data-testid="chemical-panel" data-can-edit={String(Boolean(props.canEdit))} onClick={()=>props.onReviewChange("10:1")}>Indicador aprovado</button>,
   ChemicalIndicatorHistory: () => null,
 }));
 
@@ -115,6 +115,8 @@ describe("Detalhes do Agendamento — área de trabalho", () => {
     const user = userEvent.setup();
     const { onSaved } = renderQuick({ ...baseAppointment, appointment_date: "2020-01-10", procedure: "Retorno", service_rules_snapshot: [{ minimum_advance_minutes: 60 }] });
     await user.type(screen.getByLabelText("Observações clínicas (opcional)"), "Cicatrização adequada.");
+    await user.click(screen.getByTestId("chemical-panel"));
+    await user.click(screen.getByRole("checkbox", { name: /Revisei e confirmo/ }));
     await user.click(screen.getByRole("button", { name: "Revisar e finalizar" }));
     await waitFor(() => expect(callsTo((path) => path === "/appointments/10/complete")).toHaveLength(1));
     expect(patchBodies()[0].appointment_date).toBe("2020-01-10");
@@ -136,6 +138,8 @@ describe("Detalhes do Agendamento — área de trabalho", () => {
     await waitFor(() => expect(mocks.summaries.at(-1).summary.depositPaid).toBe(60));
     expect(mocks.summaries.at(-1).summary.outstandingBalance).toBe(79.9);
     expect(screen.getByText(/Sinal conferido:/)).toHaveTextContent("60,00");
+    await user.click(screen.getByTestId("chemical-panel"));
+    await user.click(screen.getByRole("checkbox", { name: /Revisei e confirmo/ }));
     await user.click(screen.getByRole("button", { name: "Revisar e finalizar" }));
     await waitFor(() => expect(patchBodies()).toHaveLength(1));
     expect(patchBodies()[0].deposit_value).toBe(60);
@@ -154,6 +158,8 @@ describe("Detalhes do Agendamento — área de trabalho", () => {
       expect(input.value).toBe("");
     }
     await user.type(screen.getAllByLabelText("Qtd.")[0], "1");
+    await user.click(screen.getByTestId("chemical-panel"));
+    await user.click(screen.getByRole("checkbox", { name: /Revisei e confirmo/ }));
     await user.click(screen.getByRole("button", { name: "Revisar e finalizar" }));
     expect(patchBodies()).toHaveLength(0);
     expect(screen.getAllByText("Informe um valor válido para cada pagamento.").length).toBeGreaterThan(0);
@@ -176,6 +182,8 @@ describe("Detalhes do Agendamento — área de trabalho", () => {
     await user.clear(installments);
     expect(installments.value).toBe("");
     await user.type(installments, "3");
+    await user.click(screen.getByTestId("chemical-panel"));
+    await user.click(screen.getByRole("checkbox", { name: /Revisei e confirmo/ }));
     await user.click(screen.getByRole("button", { name: "Revisar e finalizar" }));
     await waitFor(() => expect(callsTo((path) => path === "/appointments/10/complete")).toHaveLength(1));
     const [, options] = callsTo((path) => path === "/appointments/10/complete")[0];
@@ -193,6 +201,8 @@ describe("Detalhes do Agendamento — área de trabalho", () => {
     await user.type(secondAmount, "10");
     await user.click(screen.getByRole("combobox", { name: "Status 2" }));
     await user.click(screen.getByRole("option", { name: "Pendente" }));
+    await user.click(screen.getByTestId("chemical-panel"));
+    await user.click(screen.getByRole("checkbox", { name: /Revisei e confirmo/ }));
     await user.click(screen.getByRole("button", { name: "Revisar e finalizar" }));
     expect(patchBodies()).toHaveLength(0);
     expect(screen.getAllByText("A soma dos pagamentos não pode superar o saldo do atendimento.").length).toBeGreaterThan(0);
@@ -343,6 +353,8 @@ describe("Detalhes do Agendamento — área de trabalho", () => {
   it("\"Revisar e finalizar\" grava itens sem status e conclui pelo /complete", async () => {
     const user = userEvent.setup();
     const { onSaved } = renderQuick();
+    await user.click(screen.getByTestId("chemical-panel"));
+    await user.click(screen.getByRole("checkbox", { name: /Revisei e confirmo/ }));
     await user.click(screen.getByRole("button", { name: "Revisar e finalizar" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     const [patch] = patchBodies();
@@ -431,6 +443,8 @@ describe("Detalhes do Agendamento — área de trabalho", () => {
     act(() => lastSummary().onDiscountChange(20));
     await waitFor(() => expect(lastSummary().summary.outstandingBalance).toBe(79.9));
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 400)); });
+    await user.click(screen.getByTestId("chemical-panel"));
+    await user.click(screen.getByRole("checkbox", { name: /Revisei e confirmo/ }));
     await user.click(screen.getByRole("button", { name: "Revisar e finalizar" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     const complete = callsTo((path) => path === "/appointments/10/complete");

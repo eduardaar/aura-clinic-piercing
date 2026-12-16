@@ -14,10 +14,11 @@ A administradora também encontra **Tatuagem** no menu e pode selecionar um prof
 
 - O painel mostra sessões de hoje, próximas sessões, clientes vinculados, conclusões e recebimentos no mês, saldo em aberto e horários livres.
 - A agenda oferece visão diária, semanal e mensal, com sessões de duração livre, bloqueios e edição. Cada sessão pertence a um projeto do cliente e mantém horários, descrição, valores e status próprios.
-- Quando a clínica usa um único espaço, a agenda exibe os atendimentos da equipe como **Espaço ocupado**, com o nome do profissional e o intervalo. O servidor valida a ocupação na agenda interna, na Tatuagem e no agendamento online. Cancelamentos liberam o horário, e os bloqueios pessoais se aplicam ao profissional que os cadastrou.
+- A agenda exibe os atendimentos da equipe como **Espaço ocupado**, com o nome do profissional e o intervalo. O servidor valida a ocupação na agenda interna, na Tatuagem e no agendamento online. Cancelamentos liberam o horário, e os bloqueios pessoais se aplicam ao profissional que os cadastrou.
 - O telefone permite reaproveitar um cadastro da clínica. O tatuador vê o histórico das próprias sessões, pagamentos e observações. As observações são separadas por profissional.
 - O sinal recebido abate o saldo da sessão. Ao concluir, informe o tempo de execução e marque o montante efetivamente recebido. O saldo em aberto gera um recebível da clínica, que pode ser baixado parcialmente pela área de Tatuagem. Cancelamentos com sinal registram a retenção ou o reembolso já realizado pela clínica.
-- A anamnese pode ser reservada por sessão. As perguntas, a assinatura e o consentimento serão ativados quando a clínica enviar o modelo definitivo.
+- Abra **Anamnese do Cliente** na sessão. Confira nome, CPF, nascimento, dados clínicos e consentimento. O sistema calcula a idade. O cliente e o profissional assinam na tela. Para menores de 18 anos, informe também nome, CPF ou RG e vínculo do responsável, confirme sua presença e colha a assinatura dele. O documento assinado fica disponível no histórico.
+- Registre o início do atendimento. Para concluir, confira a ficha assinada e confirme o indicador químico. Depois de 24 horas do horário previsto, sessões iniciadas e abertas bloqueiam novos agendamentos do profissional até a regularização.
 
 ## Implementação e verificação
 
@@ -31,4 +32,4 @@ A administradora também encontra **Tatuagem** no menu e pode selecionar um prof
 
 A publicação inicial da área de Tatuagem precisou das migrations correspondentes. Na época, a auditoria de dependências também exigiu atualizar o parser de XML e a dependência de glob usada nas exportações.
 
-O espaço compartilhado é ativado por clínica com `agenda_shared_space = '1'` na tabela `catalog_settings` do schema correspondente. Os demais schemas conservam suas agendas por profissional. Essa configuração usa a estrutura existente.
+Na revisão local de 16/12/2026, a ocupação passou a ser compartilhada em cada clínica independentemente do valor anterior de `agenda_shared_space`. O histórico permanece intacto. Veja o [relatório e a migration 0060](./RELATORIO-AGENDA-CATALOGO-2026-12-16.md).

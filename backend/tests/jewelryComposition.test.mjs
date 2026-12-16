@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { createTenant, loginTenant, req } from "./helpers.mjs";
+import { createTenant, loginTenant, requestWithClinicalFixture as req } from "./helpers.mjs";
 import { withTenantSchema } from "../src/db/tenantSession.js";
 import { deprovisionTenant } from "../src/services/tenants.js";
 import { splitCompositionCents } from "../src/services/jewelryComposition.js";

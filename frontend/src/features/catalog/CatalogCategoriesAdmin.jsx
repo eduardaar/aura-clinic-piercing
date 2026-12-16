@@ -1,3 +1,4 @@
+import { elegantProductName } from "./catalogUtils";
 // Categorias e subcategorias do catálogo público (vitrine comercial). São
 // independentes das categorias internas do estoque e das financeiras.
 import { useState } from "react";
@@ -199,7 +200,7 @@ function CategoryProductsModal({ category, onClose }) {
             rowKey={(row) => row.id}
             searchPlaceholder="Buscar nos vinculados"
             columns={[
-              { key: "name", label: "Produto", render: (row) => <><strong>{row.name}</strong><br /><small>{row.sku ? `SKU ${row.sku}` : "Sem SKU"}</small></> },
+              { key: "name", label: "Produto", render: (row) => <><strong>{elegantProductName(row.name)}</strong><br /><small>{row.sku ? `SKU ${row.sku}` : "Sem SKU"}</small></> },
               { key: "available_quantity", label: "Estoque", align: "right" },
               { key: "published", label: "Catálogo", render: (row) => <StatusBadge status={row.published ? "Publicado" : "Fora do catálogo"} tone={row.published ? "ok" : "warn"} /> }
             ]}

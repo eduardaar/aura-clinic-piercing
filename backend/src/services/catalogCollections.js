@@ -336,7 +336,7 @@ export async function publicCatalogCategories(db, publishedProductIds) {
     return true;
   });
   const visibleIds = new Set(visible.map((row) => Number(row.id)));
-  const links = await db.all("SELECT category_id, product_id FROM catalog_category_products ORDER BY sort_order, product_id");
+  const links = await db.all("SELECT cp.category_id, cp.product_id FROM catalog_category_products cp JOIN catalog_categories c ON c.id=cp.category_id WHERE NOT ((c.slug='lancamentos' OR lower(trim(c.name)) IN ('lançamentos','lancamentos')) AND cp.created_at<=now()-interval '720 hours') ORDER BY cp.sort_order, cp.product_id");
   const productCategories = new Map();
   for (const link of links) {
     const productId = Number(link.product_id);

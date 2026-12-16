@@ -1,0 +1,18 @@
+.daily-calendar .time-slot:has(.time-track){height:180px;min-height:0;padding-block:0;align-items:start;overflow:visible}
+.daily-calendar .time-slot .time-track{display:block;position:relative;min-width:0;overflow:visible}
+.daily-calendar .time-track .time-booking{position:absolute;inset-inline:0;z-index:1;border-inline-start:5px solid;border-radius:10px;min-width:0}
+.time-booking>.calendar-event{height:100%;width:100%;min-height:0;box-sizing:border-box;overflow:auto;display:flex;flex-direction:column;gap:2px;align-items:flex-start}
+.smart-combobox-filters label,.smart-combobox-filters select{display:grid;min-width:0;width:100%;font-size:14px}
+.chem-photo-preview:has(fieldset){display:grid;grid-template-columns:minmax(0,1fr)}
+.crop-controls{display:grid;min-width:0;gap:8px}
+@media(max-width:930px){
+  .agenda-visual-page,.agenda-visual-page .agenda-sticky-controls,.agenda-visual-page .toolbar,.agenda-visual-page .agenda-shared-filters{min-width:0;max-width:100%;gap:6px}
+  .agenda-visual-page .agenda-sticky-controls{position:static;padding:6px}
+  .agenda-visual-page .agenda-page-heading,.agenda-visual-page .toolbar,.agenda-visual-page .agenda-page-actions,.agenda-visual-page .agenda-shared-filters{display:flex;flex-flow:row wrap;align-items:center;gap:6px;padding:5px}
+  .agenda-visual-page .agenda-sticky-controls .segmented{display:grid;grid-template-columns:repeat(3,1fr) 1.8fr;width:100%;gap:2px}
+  .agenda-visual-page .agenda-sticky-controls button{font-size:clamp(11px,3vw,14px);white-space:normal;min-width:0;width:auto;padding:6px;min-height:38px}
+  .agenda-visual-page .agenda-sticky-controls .calendar-nav{display:flex;flex-wrap:wrap;font-size:13px;gap:5px;justify-content:center;width:100%}
+  .agenda-visual-page .agenda-sticky-controls input{min-width:0;font-size:16px;max-width:100%}
+  .agenda-visual-page .agenda-shared-filters>*{min-width:0;flex:1 1 115px}
+  .time-booking>.calendar-event{font-size:12px;padding:5px}
+}

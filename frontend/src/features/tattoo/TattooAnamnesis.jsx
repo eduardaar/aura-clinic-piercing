@@ -74,7 +74,7 @@ function personalError(personal) {
   return "";
 }
 
-function SignaturePad({ strokes, onChange = (_strokes) => {}, readOnly = false }) {
+function SignaturePad({ signer="cliente", strokes, onChange = (_strokes) => {}, readOnly = false }) {
   const [active, setActive] = useState(null);
   const drawing = useRef(null);
 
@@ -115,7 +115,7 @@ function SignaturePad({ strokes, onChange = (_strokes) => {}, readOnly = false }
         viewBox="0 0 1000 1000"
         preserveAspectRatio="none"
         role="img"
-        aria-label={readOnly ? "Assinatura do cliente" : "Área para desenhar a assinatura"}
+        aria-label={"Assinatura do "+signer}
         onPointerDown={start}
         onPointerMove={move}
         onPointerUp={end}
@@ -153,7 +153,7 @@ function FormStep({
   setForm,
   template,
   professional,
-  signature,
+  signature, extra, setExtra,
   setSignature,
   confirmed,
   setConfirmed,
@@ -308,7 +308,17 @@ function FormStep({
     );
   return (
     <div className="stack">
-      <p>Desenhe a assinatura abaixo com o dedo, mouse ou caneta.</p>
+      {ageFor(form.personal.birth_date) < 18 && <>
+        <h3>Responsável legal</h3>
+        {Object.entries({name:"Nome completo do responsável",cpf:"CPF do responsável",rg:"RG do responsável (alternativa ao CPF)",relationship:"Vínculo com o menor"}).map(([key,label]) =>
+          <Input key={key} label={label} value={form.guardian?.[key] || ""} onChange={value=>set("guardian",key,value)} />)}
+        <Checkbox checked={!!form.guardian?.present} onChange={v=>set("guardian","present",v)} label="Confirmo que o responsável legal está presente no estabelecimento durante o atendimento." />
+        <strong>Assinatura do responsável legal</strong>
+        <SignaturePad signer="responsável legal" strokes={extra.guardian_signature} onChange={v=>setExtra({...extra,guardian_signature:v})}/>
+      </>}
+      <strong>Assinatura do profissional • {professional.name || professional}</strong>
+      <SignaturePad signer="profissional" strokes={extra.professional_signature} onChange={v=>setExtra({...extra,professional_signature:v})}/>
+      <strong>Assinatura do cliente • {form.personal.full_name}</strong>
       <SignaturePad
         strokes={signature}
         onChange={(value) => {
@@ -419,6 +429,8 @@ function SignedForm({ item, getPdf }) {
       ))}
       <h3>Assinatura</h3>
       <SignaturePad strokes={item.signature} readOnly />
+      {data.guardian && <><strong>Responsável presente • {data.guardian.name} • {data.guardian.relationship} • {data.guardian.cpf || data.guardian.rg}</strong><SignaturePad signer="responsável legal" strokes={data.guardian_signature} readOnly /></>}
+      {data.professional_signature && <><strong>Profissional • {data.professional.name}</strong><SignaturePad signer="profissional" strokes={data.professional_signature} readOnly /></>}
       <div className="tattoo-anamnesis-actions">
         {!pdfUrl && (
           <Button variant="secondary" disabled={working} onClick={preview}>
@@ -454,6 +466,7 @@ export function TattooAnamnesis({ clientId, appointmentId, request, getPdf, onCl
   const [form, setForm] = useState(null);
   const [step, setStep] = useState(0);
   const [healthPage, setHealthPage] = useState(0);
+  const [extra,setExtra] = useState({guardian_signature:[],professional_signature:[]});
   const [signature, setSignature] = useState([]);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -495,6 +508,7 @@ export function TattooAnamnesis({ clientId, appointmentId, request, getPdf, onCl
   }
 
   function select(row) {
+    setExtra({guardian_signature:[],professional_signature:[]});
     setItem(row);
     setForm(row.signed_at ? null : row.draft);
     setStep(0);
@@ -537,7 +551,12 @@ export function TattooAnamnesis({ clientId, appointmentId, request, getPdf, onCl
             ? "Informe um valor válido."
             : "",
         () => (form.accepted ? "" : "Confirme que leu e aceitou a declaração."),
-        () => (confirmed && signature.length ? "" : "Desenhe e confirme a assinatura."),
+        () => {
+          if(!extra.professional_signature.length) return "Colete a assinatura do profissional.";
+          if(ageFor(form.personal.birth_date)<18 && (!extra.guardian_signature.length || !form.guardian?.present || !form.guardian.relationship?.trim() || !form.guardian.name?.trim() || !(form.guardian.cpf || form.guardian.rg)))
+            return "Informe os dados do responsável, confirme a presença e colete a assinatura.";
+          return confirmed && signature.length ? "" : "Desenhe e confirme a assinatura.";
+        },
       ];
       const indices = sign ? [0, 1, 2, 3, 4] : advance ? [step] : [];
       for (const index of indices) {
@@ -552,7 +571,7 @@ export function TattooAnamnesis({ clientId, appointmentId, request, getPdf, onCl
       const result = sign
         ? await request(`${base}/${item.id}/sign`, "POST", {
             ...body,
-            signature,
+            ...extra, signature,
             template_version: history.template.version,
           })
         : await request(`${base}/${item.id}`, "PATCH", body);
@@ -568,7 +587,7 @@ export function TattooAnamnesis({ clientId, appointmentId, request, getPdf, onCl
   return (
     <Modal
       open
-      title="Anamnese de tatuagem"
+      title="Anamnese do Cliente"
       size="workspace"
       confirmClose={Boolean(form)}
       dirty={Boolean(form && (JSON.stringify(item.draft) !== JSON.stringify(form) || signature.length))}
@@ -636,7 +655,7 @@ export function TattooAnamnesis({ clientId, appointmentId, request, getPdf, onCl
               setForm={setForm}
               template={history.template}
               professional={history.professional}
-              signature={signature}
+              extra={extra} setExtra={setExtra} signature={signature}
               setSignature={setSignature}
               confirmed={confirmed}
               setConfirmed={setConfirmed}
@@ -653,7 +672,13 @@ export function TattooAnamnesis({ clientId, appointmentId, request, getPdf, onCl
                   }
                   setError("");
                   if (step === 1 && healthPage > 0) setHealthPage(healthPage - 1);
-                  else setStep(step - 1);
+                  else {
+                    if(step===4){
+                      setSignature([]);setConfirmed(false);
+                      setExtra({professional_signature:[],guardian_signature:[]});
+                    }
+                    setStep(step - 1);
+                  }
                 }}
               >
                 {step ? "Voltar" : "Histórico"}

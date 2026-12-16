@@ -10,7 +10,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { calculateOperationTotals } from "../src/services/finance.js";
 import { withTenantSchema } from "../src/db/tenantSession.js";
-import { createTenant, deleteTenant, loginTenant, platformLogin, req } from "./helpers.mjs";
+import { createTenant, deleteTenant, loginTenant, platformLogin, requestWithClinicalFixture as req } from "./helpers.mjs";
 
 const ctx = { tokens: {}, userIds: {} };
 const PW = "SenhaForte123";

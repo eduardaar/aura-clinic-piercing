@@ -2,7 +2,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { inflateSync } from "node:zlib";
 import ExcelJS from "exceljs";
-import { BASE, createTenant, loginTenant, req } from "./helpers.mjs";
+import { BASE, createTenant, loginTenant, requestWithClinicalFixture as req } from "./helpers.mjs";
 import { withTenantSchema } from "../src/db/tenantSession.js";
 import { deprovisionTenant } from "../src/services/tenants.js";
 

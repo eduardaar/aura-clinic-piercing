@@ -1,4 +1,5 @@
 // Rotas publicas de agendamento online.
+import { pendingReviews } from "../services/completionReview.js";
 import { Router } from "express";
 import { createHash } from "crypto";
 import { withDb, withFeature } from "../middleware/withDb.js";
@@ -286,6 +287,7 @@ router.get(
       if (error instanceof BookingSelectionError) return res.status(error.status).json({ error: error.message });
       throw error;
     }
+    if ((await pendingReviews(db, professionalId, true)).length) return res.json({ month, dates: [] });
     const days = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).getUTCDate();
     const calendarContext = await bookingCalendarContext(db, {
       professionalId,
@@ -316,6 +318,7 @@ router.get("/api/booking/slots", publicBookingRoute(async (req, res, db) => {
     if (error instanceof BookingSelectionError) return res.status(error.status).json({ error: error.message });
     throw error;
   }
+  if ((await pendingReviews(db, professionalId, true)).length) return res.json({ date, slots: [] });
   const slots = await availableBookingSlots(db, { service, professionalId, date, publicBooking: true });
   res.json({ date, slots });
 }));
@@ -518,6 +521,7 @@ router.post("/api/booking/requests", publicBookingRoute(async (req, res, db, acc
       const currentProfessional = await tx.get("SELECT id,active,whatsapp,phone FROM professionals WHERE id=? FOR UPDATE", [professionalId]);
       if (!currentProfessional?.active || !bookingWhatsapp(currentProfessional))
         throw new BookingSlotConflict("Este profissional não está disponível para agendamento online.");
+      if((await pendingReviews(tx,professionalId,true)).length) throw new BookingSlotConflict("Profissional indisponível.");
       const currentSlots = await availableBookingSlots(tx, { ...slotSelection, shared });
       if (!currentSlots.some((slot) => slot.time === time)) {
         throw new BookingSlotConflict("O horário acabou de ser ocupado. Escolha outro horário disponível.");

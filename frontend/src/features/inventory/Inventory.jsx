@@ -465,9 +465,9 @@ const allVariants = asArray(allJewelry).flatMap((item) =>
               <div className="inventory-mini-list">
                 {allJewelry.slice(0, 6).map((item) => (
                   <div key={item.id} className="inventory-mini-row">
-                    <img src={catalogImageUrl(item.photo_url)} alt={item.name} />
+                    <img src={catalogImageUrl(item.photo_url)} alt={elegantProductName(item.name)} />
                     <div>
-                      <strong>{item.name}</strong>
+                      <strong>{elegantProductName(item.name)}</strong>
                       <small>{[item.category, item.material].filter(Boolean).join(" · ")}</small>
                     </div>
                     <span>{item.quantity} un</span>
@@ -616,7 +616,7 @@ function InventoryIntelligence({ data, suggestions, onRefresh, onReview }) {
             label: "Produto",
             value: (item) => `${item.name || ""} ${item.sku || ""}`,
             render: (item) => (
-              <><strong>{item.name}</strong><br /><small>{item.sku || "Sem SKU"}</small></>
+              <><strong>{elegantProductName(item.name)}</strong><br /><small>{item.sku || "Sem SKU"}</small></>
             ),
           },
           {
@@ -652,7 +652,7 @@ function InventoryIntelligence({ data, suggestions, onRefresh, onReview }) {
       <div className="cards-grid">
         {reviews.map((item) => (
           <article className="detail-card" key={item.id}>
-            <strong>{item.jewelry_name}</strong>
+            <strong>{elegantProductName(item.jewelry_name)}</strong>
             <span>{item.reason}</span>
             <small>Atual: {item.quantity} un. · sugerido: {item.suggested_value} un. · confiança: {" "}
               {Math.round(Number(item.confidence || 0) * 100)}%</small>
@@ -679,7 +679,7 @@ function InventoryIntelligence({ data, suggestions, onRefresh, onReview }) {
               <thead><tr><th>Produto/SKU</th><th>Esperado</th><th>Contado</th></tr></thead>
               <tbody>{asArray(count.items).map((item) => (
                 <tr key={item.id}>
-                  <td><strong>{item.name}</strong><br /><small>{item.variation_name || item.sku}</small></td>
+                  <td><strong>{elegantProductName(item.name)}</strong><br /><small>{item.variation_name || item.sku}</small></td>
                   <td>{item.expected_quantity}</td>
                   <td><input type="number" min="0" value={item.counted_quantity ?? ""} onChange={(event) => updateCountItem(item.id, event.target.value)} /></td>
                 </tr>
@@ -1350,7 +1350,7 @@ export function VariantEditModal({ category, variant, pricingSettings = {}, onCh
           <Select label="Lado" value={variant.side} onChange={(value) => onChange({ side: value })}>
             <option value="">Não se aplica</option><option>Direito</option><option>Esquerdo</option><option>Universal</option>
           </Select>
-          <Input label="Cor da Pedraria" value={variant.stone_color} onChange={(value) => onChange({ stone_color: value })} />
+          <Input label="Cor da pedraria" value={variant.stone_color} onChange={(value) => onChange({ stone_color: value })} />
           {usesThread && (
             <Select label="Tipo de Rosca" value={variant.thread_type} onChange={(value) => onChange({ thread_type: value })}>
               <option value="">Sem Rosca</option>
@@ -1484,7 +1484,7 @@ export function StockMovementModal({ item, initialType = "Entrada", onClose, onS
   return (
     <Modal
       open
-      title={item.name}
+      title={elegantProductName(item.name)}
       subtitle={initialType === "Saída" ? "Saída rápida" : "Entrada rápida"}
       onClose={onClose}
       footer={<><Button variant="secondary" onClick={onClose}>Cancelar</Button><Button variant="primary" type="submit" form="stock-movement-form">Salvar movimentação</Button></>}

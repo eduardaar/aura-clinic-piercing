@@ -46,7 +46,7 @@ async function addJewelry(name) {
   const combobox = screen.getByRole("combobox", { name: "Joia" });
   fireEvent.focus(combobox);
   fireEvent.change(combobox, { target: { value: name.split(" ")[0] } });
-  fireEvent.click(await screen.findByRole("option", { name: new RegExp(name) }));
+  fireEvent.click(await screen.findByRole("option", { name: new RegExp(name,"i") }));
 }
 
 async function openSale(user) {

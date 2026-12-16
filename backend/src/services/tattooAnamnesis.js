@@ -125,7 +125,18 @@ export function normalizeTattooAnamnesis(body, { signing = false, today = localD
       procedure.value = (parseMoneyInputCents(procedure.value, "Valor do procedimento") / 100).toFixed(2);
     if (!accepted) throw new FinancialRuleError("Confirme que leu e aceitou a declaração.");
   }
-  return { personal, age, answers, procedure, accepted, image };
+  const guardian = age !== null && age < 18 ? {
+    ...normalizeFields({name:"Nome do responsável",cpf:"CPF",rg:"RG",relationship:"Vínculo"}, body?.guardian, 160),
+    present: body?.guardian?.present === true,
+  } : null;
+  if (signing && guardian) {
+    if (guardian.name.split(/\s+/).length < 2 || !guardian.relationship || !guardian.present)
+      throw new FinancialRuleError("Informe nome completo, vínculo e confirme a presença do responsável legal.");
+    const document = parseTaxId(guardian.cpf);
+    if (guardian.cpf ? !document.ok || document.type !== "CPF" || document.value === personal.cpf : !/\d{3}/.test(guardian.rg.replace(/\D/g,"")))
+      throw new FinancialRuleError("Informe CPF válido ou RG do responsável.");
+  }
+  return { personal, age, answers, procedure, accepted, image, guardian };
 }
 
 export function validateTattooSignature(signature) {
@@ -270,6 +281,14 @@ export async function saveTattooAnamnesis(db, req, professional, clientId, id, s
       if (req.body?.template_version !== tattooAnamnesisTemplate.version)
         throw new FinancialRuleError("O modelo foi atualizado. Reabra a ficha antes de assinar.", 409);
       const signature = validateTattooSignature(req.body?.signature);
+      if (!req.body.professional_signature?.length) throw new FinancialRuleError("Assinatura do profissional obrigatória.");
+      const professionalSignature = validateTattooSignature(req.body.professional_signature);
+      const guardianSignature = form.guardian ? validateTattooSignature(req.body.guardian_signature) : null;
+      if (JSON.stringify(signature) === JSON.stringify(professionalSignature) ||
+          (guardianSignature && [signature, professionalSignature].some(value => JSON.stringify(value) === JSON.stringify(guardianSignature))))
+        throw new FinancialRuleError("Colete cada assinatura separadamente.");
+      if(client.birth_date && String(client.birth_date).slice(0,10)!==form.personal.birth_date)
+        throw new FinancialRuleError("A data de nascimento diverge do cadastro. Confira os dados antes de assinar.",409);
       const cpf = form.personal.cpf;
       const registered = parseTaxId(client.cpf || client.tax_id);
       if (registered.ok && registered.value !== cpf)
@@ -291,11 +310,18 @@ export async function saveTattooAnamnesis(db, req, professional, clientId, id, s
         ...form,
         template: tattooAnamnesisTemplate,
         establishment: req.tenant.name,
-        professional: { id: professional.id, name: professional.name },
+        professional: { id: professional.id, name: professional.name, user_id: req.user.id },
+        professional_signature: professionalSignature,
+        guardian_signature: guardianSignature,
         client_id: client.id,
         appointment_id: row.appointment_id,
         version: row.version,
         signed_at: signedAt,
+        signatures: {
+          client:{name:form.personal.full_name,signed_at:signedAt},
+          professional:{name:professional.name,user_id:req.user.id,signed_at:signedAt},
+          guardian:form.guardian ? {name:form.guardian.name,signed_at:signedAt} : null,
+        },
       };
       updated = await tx.get(
         `UPDATE tattoo_anamnesis_versions SET draft='{}', snapshot=?, signature=?, signed_at=?,
@@ -376,21 +402,29 @@ export function writeTattooAnamnesisPdf(res, row) {
   doc.text(form.template.privacy, { lineGap: 2, paragraphGap: 5 });
   heading("Autorizações de imagem");
   for (const [key, label] of Object.entries(form.template.image)) field(label, form.image[key] ? "Sim" : "Não");
-  if (doc.y > 630) doc.addPage();
-  heading("Assinatura do cliente");
+  for (const [title, name, strokes] of [
+    ["Cliente", form.personal.full_name, signature],
+    ["Responsável legal", form.guardian?.name, form.guardian_signature],
+    ["Profissional", form.professional.name, form.professional_signature],
+  ]) {
+  if (!strokes) continue;
+  if (doc.y > 520) doc.addPage();
+  heading("Assinatura • " + title);
+  if (strokes === form.guardian_signature) field("Responsável presente", [form.guardian.relationship,form.guardian.cpf || form.guardian.rg].join(" • "));
   const x = doc.x;
   const y = doc.y + 4;
   doc.rect(x, y, 264, 100).lineWidth(0.6).strokeColor("#d8c3a5").stroke();
   doc.lineWidth(1.25).strokeColor("#1c1c1c").lineCap("round").lineJoin("round");
-  for (const stroke of signature) {
+  for (const stroke of strokes) {
     const [[startX, startY], ...points] = stroke;
     doc.moveTo(x + startX * 0.264, y + startY * 0.1);
     for (const [pointX, pointY] of points) doc.lineTo(x + pointX * 0.264, y + pointY * 0.1);
     doc.stroke();
   }
   doc.y = y + 112;
-  field("Cliente", form.personal.full_name);
+  field(title, name);
   field("Data e horário", formattedDateTime.format(new Date(form.signed_at)));
+  }
   const { start, count } = doc.bufferedPageRange();
   for (let index = start; index < start + count; index++) {
     doc.switchToPage(index);

@@ -1,6 +1,6 @@
 import { before, after, test } from "node:test";
 import assert from "node:assert/strict";
-import { createTenant, loginTenant, req } from "./helpers.mjs";
+import { createTenant, loginTenant, requestWithClinicalFixture as req } from "./helpers.mjs";
 import { deprovisionTenant } from "../src/services/tenants.js";
 import { withTenantSchema } from "../src/db/tenantSession.js";
 import { localDate } from "../src/services/utils.js";

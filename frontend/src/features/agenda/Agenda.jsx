@@ -1,4 +1,6 @@
 // Feature extraída de main.jsx durante a modularização. Comportamento preservado.
+import "./review.css";
+import { elegantProductName } from "../catalog/catalogUtils";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight, Copy, ExternalLink, Filter, MoreHorizontal, Plus, Search, Settings2, X } from "lucide-react";
 import { Accordion, Button, Checkbox, FinancialSummary, Input, Metric, PaymentSelect, Select, StatusBadge, Switch, Tabs, Textarea } from "../../components/common/Ui";
@@ -10,7 +12,7 @@ import { ResponsiveEditableList } from "../../components/common/TransactionField
 import { CollapsibleIndicators } from "../../components/common/CollapsibleIndicators";
 import { asArray, asNumber, asObject, formatDate, localDateValue } from "../../lib/utils";
 import { apiFetch, readStoredSession, tenantSlug, useApiInvalidate, useFetch } from "../../lib/api";
-import { buildCalendar, buildTimeSlots, dateKey, movePeriod } from "../../lib/calendarUtils";
+import { appointmentWindow,occupiedWarning,buildCalendar, buildTimeSlots, dateKey, movePeriod } from "../../lib/calendarUtils";
 import { defaultAppointment, defaultProfessionalForm, defaultScheduleBlock } from "../../lib/defaultForms";
 import { appointmentWhatsAppMessage, currency, personName, statusClass, weekdayLabel, whatsappUrl } from "../../features/shared/helpers";
 import { SmartCombobox } from "../../components/common/SmartCombobox";
@@ -300,7 +302,7 @@ function rawAppointmentItems(form) {
 }
 
 function normalizeAppointmentFormItems(form, services = [], jewelryList = []) {
-  return rawAppointmentItems(form).map((raw) => {
+  return rawAppointmentItems(form).map((raw,index) => {
     // Linha já gravada guarda o próprio serviço e preço: não herda o serviço
     // do 1º item (uma linha só de joia viraria serviço + joia) nem troca um
     // preço zero gravado pelo preço de tabela.
@@ -321,7 +323,7 @@ function normalizeAppointmentFormItems(form, services = [], jewelryList = []) {
       jewelry_unit_price: raw.jewelry_id
         ? storedPrice(raw.jewelry_unit_price) ? asNumber(raw.jewelry_unit_price) : asNumber(raw.jewelry_unit_price ?? variant?.sale_value ?? jewelry?.sale_value ?? 0)
         : 0,
-      duration_minutes: asNumber(raw.duration_minutes || service?.duration_minutes || 40)
+      duration_minutes: index>0 && !serviceId && !raw.procedure_id && !persisted ? 0 : asNumber(raw.duration_minutes ?? service?.duration_minutes ?? 40)
     };
   });
 }
@@ -360,6 +362,14 @@ function AppointmentItemsEditor({ form, services, procedures = [], jewelry, onCh
     <div className="appointment-items-editor">
       <div className="section-inline-header">
         <strong>Procedimentos e joias</strong>
+        <Button variant="secondary" onClick={()=>{
+          const line=emptyAppointmentItem({duration_minutes:0});
+          onChange(withAppointmentItems(form,[...items,line],services,jewelry));
+          requestAnimationFrame(() => {
+            const field = document.getElementById("jewelry-" + line.row_key)?.querySelector("input[role=combobox]");
+            if (field instanceof HTMLInputElement) field.focus();
+          });
+        }}>Adicionar joia</Button>
         <Button variant="secondary" onClick={() => onChange(withAppointmentItems(form, [...items, emptyAppointmentItem()], services, jewelry))}>Adicionar item</Button>
       </div>
       {items.map((item, index) => {
@@ -380,7 +390,7 @@ function AppointmentItemsEditor({ form, services, procedures = [], jewelry, onCh
         ].filter(Boolean);
         const priced = normalizeAppointmentFormItems({ ...form, appointment_items: [item] }, services, jewelry)[0] || item;
         return (
-          <div className={`appointment-item-row ${compact ? "compact" : ""}`} key={item.id ? `item-${item.id}` : item.row_key || index}>
+          <div id={"jewelry-"+item.row_key} className={`appointment-item-row ${compact ? "compact" : ""}`} key={item.id ? `item-${item.id}` : item.row_key || index}>
             <Select label="Serviço" value={item.service_id} onChange={(value) => {
               const service = asArray(services).find((option) => String(option.id) === String(value));
               updateItem(index, {
@@ -409,6 +419,7 @@ function AppointmentItemsEditor({ form, services, procedures = [], jewelry, onCh
                   <option key={procedure.id} value={procedure.id}>{procedure.name}</option>))}
             </Select>
             <Input label="Região" value={item.region} onChange={(value) => updateItem(index, { region: value })} required={index === 0} />
+            {(index===0 || item.service_id || item.procedure_id) && <Input label="Duração (horas)" type="number" step={Number(item.duration_minutes)%30?"any":0.5} min={Number(item.duration_minutes)%30?0.01:0.5} max={24} value={Number(item.duration_minutes)/60 || ""} onChange={value=>updateItem(index,{duration_minutes:Math.round(Number(value)*60)})}/>}
             <SmartCombobox label="Joia" showVariants includeAssembly selectedVariantId={item.jewelry_variant_id} value={item.jewelry_id} options={asArray(jewelry).filter((product) => product.can_use_in_service !== false)} onChange={(value) => { if (!value) updateItem(index, { jewelry_id: "", jewelry_variant_id: "", jewelry_unit_price: 0 }); }} onSelect={(product, matchedVariant) => {
               const variant =
                   matchedVariant ||
@@ -433,7 +444,7 @@ function AppointmentItemsEditor({ form, services, procedures = [], jewelry, onCh
             {ruleSummary.length > 0 && <span className="field-hint">Regras: {ruleSummary.join(" · ")}</span>}
             {selectedJewelry && (
               <div className="appointment-jewelry-selected" data-product-id={selectedJewelry.id}>
-              <strong>{selectedJewelry.name}</strong><span>ID {selectedJewelry.id}</span>
+              <strong>{elegantProductName(selectedJewelry.name)}</strong><span>ID {selectedJewelry.id}</span>
               <span>{selectedVariant ? `Variação: ${selectedVariant.variation_name || selectedVariant.sku}` : "Sem variação"}</span>
               <span>Qtd. {Math.max(1, asNumber(item.quantity, 1))}</span><span>Preço {currency.format(asNumber(item.jewelry_unit_price))}</span>
               <span>Estoque {selectedStock} un.</span><span>Subtotal {" "}
@@ -725,7 +736,16 @@ export function VisualCalendar({ navigationTarget, onOpenSettings, features = []
     setSelectedIntent(intent || "");
     setSelectedAppointment(item);
   };
-  const [createSeed, setCreateSeed] = useState(null);
+  const {data:reviewData}=useFetch("/appointments/pending-reviews",{refetchInterval:30000});
+  const reviews=asArray(reviewData);
+  const [createSeed, changeSeed] = useState(null);
+  function setCreateSeed(seed){
+    if(seed && reviews.some(row=>row.overdue && Number(row.professional_id)===Number(asObject(readStoredSession()?.user).professional_id))){
+      document.getElementById("pending-reviews")?.focus();
+      return;
+    }
+    changeSeed(seed);
+  }
   useEffect(() => { if (createSignal) setCreateSeed({}); }, [createSignal]);
   useEffect(() => {
     if (navigationTarget === "historico") setFilters((current) => ({ ...current, mode: "realizados" }));
@@ -738,7 +758,7 @@ export function VisualCalendar({ navigationTarget, onOpenSettings, features = []
   // Invalidar "/appointments" alcança o calendário sob qualquer combinação de
   // filtros, não só a consulta que está montada agora.
   const invalidate = useApiInvalidate();
-  const refresh = () => invalidate("/appointments", "/service-executions", "/clients", "/dashboard", "/finance", "/reports", "/payments", "/inventory", "/commissions");
+  const refresh = () => invalidate("/appointments", "/service-executions", "/clients", "/dashboard", "/finance", "/reports", "/payments", "/inventory","/options","/jewelry","/catalog", "/commissions");
   const refreshClients = refresh;
   const safeOptions = asObject(options);
   const calendar = useMemo(() => ["lista", "realizados", "espera"].includes(filters.mode) ? null : buildCalendar(asArray(data), filters.mode, currentDate), [data, filters.mode, currentDate]);
@@ -811,6 +831,14 @@ export function VisualCalendar({ navigationTarget, onOpenSettings, features = []
           <Metric label="Cancelamentos/ausências" value={`${cancellationRate}%`} />
         </div>
       </CollapsibleIndicators>
+      {reviews.length>0 && <section className="panel stack" id="pending-reviews" tabIndex={-1}>
+        <strong>{reviews.some(row=>row.overdue)?"Existem atendimentos anteriores pendentes de finalização. Regularize os atrasados para voltar a agendar.":"Aguardando finalização"}</strong>
+        {reviews.map(row=><Button key={row.id} variant="secondary" onClick={async()=>{
+          if(row.tattoo_project_id) {window.location.assign("/app/tatuagem?professional_id="+row.professional_id+"&pending=1");return;}
+          const response=await apiFetch("/appointments?id="+row.id);
+          if(response.ok){const item=asArray(await response.json())[0]; if(item) selectAppointment(item,"finalize");}
+        }}>{row.professional_name} · {formatDate(row.appointment_date)} {row.appointment_time} · {row.overdue?"Atrasado — ultrapassou 24 horas":"Aguardando finalização"} {row.tattoo_project_id?"· Abrir em Tatuagem":""}</Button>)}
+      </section>}
       <div className="agenda-sticky-controls">
         <div className="panel agenda-page-heading">
         <div>
@@ -918,7 +946,7 @@ export function VisualCalendar({ navigationTarget, onOpenSettings, features = []
         <GoogleLikeCalendar days={calendar.days} mode={filters.mode} refresh={refresh} onSelect={selectAppointment} onEmptySlot={setCreateSeed} />
       )}
       <AppointmentCreateModal
-        seed={createSeed}
+        seed={createSeed} reviews={reviews} appointments={operationalRows}
         options={safeOptions}
         clients={clients}
         services={services}
@@ -1251,18 +1279,35 @@ export function GoogleLikeCalendar({ days, mode, refresh = undefined, onSelect =
 }
 
 export function DailyAgenda({ day, refresh = undefined, onSelect = undefined, onEmptySlot, renderEvent = null }) {
-  const slots = buildTimeSlots(day.items);
+  const released = day.items.filter(item => ["cancelado", "recusado", "remarcado", "nao_compareceu"].includes(item.status));
+  const slots = buildTimeSlots(day.items.filter(item => !released.includes(item)));
   return (
     <div className="daily-calendar">
       <div className="daily-heading">
         <strong>{day.date.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long" })}</strong>
         <span>{day.items.length} atendimento(s)</span>
       </div>
+      {released.length > 0 && (
+        <Accordion>
+          <Accordion.Item value="released">
+            <Accordion.Header>
+              <Accordion.Trigger>Horários liberados ({released.length})</Accordion.Trigger>
+            </Accordion.Header>
+            <Accordion.Content>
+              {released.map(item => <div key={item.id}>
+                {renderEvent ? renderEvent(item) : <CalendarEvent item={item} refresh={refresh} onSelect={onSelect} />}
+              </div>)}
+            </Accordion.Content>
+          </Accordion.Item>
+        </Accordion>
+      )}
       {slots.map((slot) => (
         <div className="time-slot" key={slot.hour} onClick={() => onEmptySlot?.({ appointment_date: dateKey(day.date), appointment_time: slot.hour })}>
           <span>{slot.hour}</span>
-          <div>{asArray(slot.items).map((item) => (
-              renderEvent ? renderEvent(item) : <CalendarEvent item={item} key={item.id} refresh={refresh} onSelect={onSelect} />))}</div>
+          <div className="time-track">{asArray(slot.items).map(item=>
+            <div key={item.id} className="time-booking" style={{top:Number(item.appointment_time.slice(3,5))*3,height:Number(item.duration_minutes || 40)*3,borderColor:item.calendar_color || "#c8a96a"}}>
+              {renderEvent ? renderEvent(item) : <CalendarEvent item={item} refresh={refresh} onSelect={onSelect} />}
+            </div>)}</div>
         </div>
       ))}
     </div>
@@ -1297,7 +1342,9 @@ export function CalendarEvent({ item, onSelect }) {
     >
       <strong>{item.appointment_time} - {personName(item)}</strong>
       <span>{item.procedure}</span>
-      <small>{item.professional_name}</small>
+      <small>{item.professional_name} · {item.end_time} · {Number((Number(item.duration_minutes || 40)/60).toFixed(2)).toLocaleString("pt-BR")} h</small>
+      {item.status==="atendido" && <small>Finalizado</small>}
+      {item.status==="em_atendimento" && <small>Aguardando finalização</small>}
       {[WHATSAPP_PENDING, "confirmado", "cancelado"].includes(item.status) && <small>{appointmentStatusLabel(item.status)}</small>}
       <div className="event-actions" onClick={(event) => event.stopPropagation()}>
         <RowActions
@@ -1312,7 +1359,7 @@ export function CalendarEvent({ item, onSelect }) {
   );
 }
 
-export function AppointmentCreateModal({ seed, options, clients, services, procedures, onClose, onSaved }) {
+export function AppointmentCreateModal({ appointments=[],reviews=[], seed, options, clients, services, procedures, onClose, onSaved }) {
   const safeOptions = asObject(options);
   const safeClients = asArray(clients);
   const safeServices = asArray(services);
@@ -1395,8 +1442,11 @@ export function AppointmentCreateModal({ seed, options, clients, services, proce
     if (!errors.length) setActiveStep("operation");
   }
 
+  const scheduleWindow=appointmentWindow(form.appointment_date,form.appointment_time,
+    normalizeAppointmentFormItems(form,safeServices,safeJewelry).reduce((sum,item)=>sum+item.duration_minutes,0),appointments);
   async function submit(event) {
     event.preventDefault();
+    if(scheduleWindow.conflict) return setError(occupiedWarning);
     const itemProblem = appointmentItemsError(form);
     if (itemProblem) return setError(itemProblem);
     setError("");
@@ -1404,6 +1454,11 @@ export function AppointmentCreateModal({ seed, options, clients, services, proce
     if (errors.length) {
       setStepErrors(errors);
       setActiveStep("schedule");
+      return;
+    }
+    if(reviews.some(row=>row.overdue && Number(row.professional_id)===Number(form.professional_id))){
+      onClose();
+      document.getElementById("pending-reviews")?.focus();
       return;
     }
     const priced = priceAppointmentDraft(form, safeServices, safeJewelry);
@@ -1431,6 +1486,12 @@ export function AppointmentCreateModal({ seed, options, clients, services, proce
     });
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
+      if(data.error?.includes("pendentes de finalização")){
+        onClose();
+        document.getElementById("pending-reviews")?.focus();
+        window.alert(data.error);
+        return;
+      }
       setError(response.status === 409 ? `Alerta de conflito: ${data.error || "revise o horário antes de criar o encaixe."}` : data.error || "Não foi possível criar o agendamento.");
       return;
     }
@@ -1509,6 +1570,8 @@ export function AppointmentCreateModal({ seed, options, clients, services, proce
         </FormSection>
         </FormWorkflow.Page>
         )}
+        {scheduleWindow.label && <small>{scheduleWindow.label}</small>}
+        {scheduleWindow.conflict && <p className="form-error">{occupiedWarning}</p>}
         {activeStep === "operation" && (
           <FormWorkflow.Page title="Itens, valores e confirmação">
         <AppointmentItemsEditor
@@ -1849,7 +1912,12 @@ export function AppointmentQuickModal({ appointment, options, services, procedur
     onSaved?.();
   }
 
+  const [reviewKey,setReviewKey]=useState("");
+  const [reviewedId,setReviewedId]=useState(null);
+  useEffect(()=>{ if(!appointment) setReviewedId(null); },[appointment]);
+  const confirmedReview=Boolean(appointment && reviewKey && reviewedId===reviewKey);
   async function completeAppointment() {
+    if(!attended && !confirmedReview) return setError("Confirme a revisão do indicador químico.");
     if (completing) return;
     if (materialConsumption === undefined) return setError(
         "Aguarde a conferência dos materiais do atendimento. Se houver falha de conexão, tente novamente.",
@@ -1888,7 +1956,7 @@ export function AppointmentQuickModal({ appointment, options, services, procedur
     const finalPayments = !paymentsTouched && payments.length === 1 && updateData.remaining_value != null
       ? [{ ...payments[0], amount: asNumber(updateData.remaining_value) }]
       : payments;
-    const response = await apiFetch(`/appointments/${appointment.id}/complete`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ payments: finalPayments.map(({ row_key, ...row }) => ({ ...row, amount: moneyNumber(row.amount), installments: Number(row.installments), fee_amount: moneyNumber(row.fee_amount) })), financial_notes: financialNotes, clinical_notes: clinicalNotes, occurrences, aftercare_notes: aftercareNotes, checklist: operationalChecklist, biosafety,
+    const response = await apiFetch(`/appointments/${appointment.id}/complete`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ indicator_confirmed: confirmedReview, payments: finalPayments.map(({ row_key, ...row }) => ({ ...row, amount: moneyNumber(row.amount), installments: Number(row.installments), fee_amount: moneyNumber(row.fee_amount) })), financial_notes: financialNotes, clinical_notes: clinicalNotes, occurrences, aftercare_notes: aftercareNotes, checklist: operationalChecklist, biosafety,
           material_consumption: materialConsumption,
         }) });
     const data = await response.json().catch(() => ({}));
@@ -2062,7 +2130,8 @@ export function AppointmentQuickModal({ appointment, options, services, procedur
             )}
             {/* Fora da condição acima: o indicador químico continua visível e
                 registrável depois que o atendimento é finalizado. */}
-            <ChemicalIndicatorPanel appointment={appointment} canEdit={can(currentUser, "clinical_files.edit")} />
+            <ChemicalIndicatorPanel onReviewChange={setReviewKey} appointment={appointment} canEdit={can(currentUser, "clinical_files.edit")} />
+            {!attended && <Checkbox disabled={!reviewKey} checked={confirmedReview} onChange={value=>setReviewedId(value?reviewKey:null)} label="Revisei e confirmo o indicador químico aprovado deste atendimento."/>}
           </div>
           <section className="soft-card stack" aria-label="Conferência financeira">
             <div className="section-inline-header">
@@ -2679,7 +2748,7 @@ export function BookingAdmin({ onBack, initialTab, features = [], onUpgrade }) {
                       <Accordion.Header><Accordion.Trigger>Ajustes</Accordion.Trigger></Accordion.Header>
                       <Accordion.Content>
                         <div className="weekly-schedule-advanced-fields">
-                          <label><span>Duração (min.)</span><input type="number" min="1" value={day.duration_minutes ?? 40} disabled={!active} onChange={(event) => updateWeeklyDay(weekday, { duration_minutes: event.target.value })} /></label>
+                          <label><span>Duração (horas)</span><input type="number" min="0.016" step="any" value={day.duration_minutes === "" ? "" : Number(((day.duration_minutes ?? 40)/60).toFixed(4))} disabled={!active} onChange={(event) => updateWeeklyDay(weekday, { duration_minutes: event.target.value === "" ? "" : Math.round(Number(event.target.value)*60) })} /></label>
                           <label><span>Intervalo (min.)</span><input type="number" min="0" value={day.buffer_minutes ?? 10} disabled={!active} onChange={(event) => updateWeeklyDay(weekday, { buffer_minutes: event.target.value })} /></label>
                         </div>
                       </Accordion.Content>
@@ -2785,7 +2854,7 @@ export function BookingAdmin({ onBack, initialTab, features = [], onUpgrade }) {
                 <div className="form-grid">
                   <Input label="Almoço início" value={blockForm.lunch_start} onChange={(value) => setBlockForm({ ...blockForm, lunch_start: value })} />
                   <Input label="Almoço final" value={blockForm.lunch_end} onChange={(value) => setBlockForm({ ...blockForm, lunch_end: value })} />
-                  <Input type="number" label="Duração padrão" value={blockForm.duration_minutes} onChange={(value) => setBlockForm({ ...blockForm, duration_minutes: value })} />
+                  <Input type="number" label="Duração padrão (horas)" step="any" value={blockForm.duration_minutes === "" ? "" : Number((Number(blockForm.duration_minutes)/60).toFixed(4))} onChange={(value) => setBlockForm({ ...blockForm, duration_minutes: value === "" ? "" : String(Math.round(Number(value)*60)) })} />
                   <Input type="number" label="Intervalo" value={blockForm.buffer_minutes} onChange={(value) => setBlockForm({ ...blockForm, buffer_minutes: value })} />
                 </div>
               )}
@@ -2880,7 +2949,7 @@ export function AppointmentList({ appointments = [], onChanged, compact }) {
             <>
               <span>{item.procedure || "Sem procedimento"} · {item.piercing_region || "sem região"}</span>
               <br />
-              <small>{item.jewelry_name || "sem joia vinculada"}</small>
+              <small>{elegantProductName(item.jewelry_name) || "sem joia vinculada"}</small>
             </>
           )
         },

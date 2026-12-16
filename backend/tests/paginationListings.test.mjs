@@ -11,7 +11,7 @@
 // Clínica própria criada no before — nunca usa a clínica de demonstração.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { req, createTenant, loginTenant, platformLogin, deleteTenant } from "./helpers.mjs";
+import { requestWithClinicalFixture as req, createTenant, loginTenant, platformLogin, deleteTenant } from "./helpers.mjs";
 import { query } from "../src/database/connection.js";
 
 const ctx = {

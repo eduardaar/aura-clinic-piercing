@@ -122,22 +122,8 @@ export function cleanDisplayText(value = "") {
 }
 
 export function elegantProductName(value = "") {
-  const smallWords = new Set(["de", "da", "do", "das", "dos", "e", "com", "para"]);
-  const normalized = cleanDisplayText(value)
-    .replace(/^Joias Premium\b/i, "Joia Premium")
-    .replace(/\bTitânio\b/gi, "Titânio")
-    .replace(/\bZirconia\b/gi, "Zircônia")
-    .replace(/\s+/g, " ")
-    .trim();
-  return normalized
-    .toLocaleLowerCase("pt-BR")
-    .split(" ")
-    .map((word, index) => {
-      if (/^\d+(?:k|mm)?$/i.test(word)) return word.toLowerCase();
-      if (index > 0 && smallWords.has(word)) return word;
-      return word.charAt(0).toLocaleUpperCase("pt-BR") + word.slice(1);
-    })
-    .join(" ");
+  return String(value ?? "").trim().toLocaleLowerCase("pt-BR")
+    .replace(/\p{L}/u, letter=>letter.toLocaleUpperCase("pt-BR"));
 }
 
 export function splitColorOptions(value = "") {

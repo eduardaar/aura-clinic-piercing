@@ -4,6 +4,7 @@ export const jewelryFilters = [
   ["category", "Categoria"],
   ["material", "Material"],
   ["color", "Cor"],
+  ["stone_color","Cor da pedraria"],
   ["subcategory", "Subcategoria"],
   ["thickness", "Espessura"],
   ["length", "Comprimento"],
@@ -13,7 +14,7 @@ export const jewelryFilters = [
 
 const itemWords = ["name", "description", "category", "subcategory", "stone", "piercing_type", "variation_label"];
 const variantWords = [
-  "variation_name",
+  "variation_name","model","modelo",
   "material",
   "color",
   "stone_color",
@@ -44,6 +45,7 @@ function field(item, variant, key) {
 }
 
 export function indexJewelry(options) {
+  const seen=new Set();
   return options.flatMap((item) => {
     const variants = stockVariants(item);
     return (variants.length ? variants : [null]).map((variant) => {
@@ -71,6 +73,10 @@ export function indexJewelry(options) {
         words: [...new Set(text.split(" "))],
       };
     });
+  }).filter(row=>{
+    if(seen.has(row.key)) return false;
+    seen.add(row.key);
+    return true;
   });
 }
 

@@ -253,3 +253,26 @@ test("isolamento entre clínicas e plano sem campanhas", async () => {
   const blocked = await other("/catalog-campaigns");
   assert.ok([402, 403].includes(blocked.status), JSON.stringify(blocked.json));
 });
+
+test("lançamento expira após 30 dias sem retirar o produto da vitrine ou alterar estoque",async()=>{
+  const {withTenantSchema}=await import("../src/db/tenantSession.js");
+  const {expireLaunches}=await import("../src/services/catalogExpiration.js");
+  const before=await stockSnapshot();
+  const id=ctx.products[0].id;
+  await withTenantSchema(ctx.tenant.id,async db=>{
+    const category=await db.get("INSERT INTO catalog_categories(name,slug) VALUES('Lançamentos','lancamentos') ON CONFLICT(slug) DO UPDATE SET is_active=true RETURNING id");
+    await db.run("INSERT INTO catalog_category_products(category_id,product_id) VALUES(?,?) ON CONFLICT DO NOTHING",[category.id,id]);
+    await db.run("UPDATE jewelry_inventory SET is_new=1 WHERE id=?",[id]);
+    await expireLaunches(db);
+    assert.ok(await db.get("SELECT id FROM jewelry_inventory WHERE id=? AND launch_started_at IS NOT NULL",[id]));
+    const count=()=>db.get("SELECT product_id FROM catalog_category_products WHERE category_id=? AND product_id=?",[category.id,id]);
+    assert.ok(await count());
+    await db.run("UPDATE catalog_category_products SET created_at=now()-interval '720 hours' WHERE category_id=? AND product_id=?",[category.id,id]);
+    await db.run("UPDATE jewelry_inventory SET launch_started_at=now()-interval '720 hours' WHERE id=?",[id]);
+    await expireLaunches(db);
+    assert.ok(!await count());
+    assert.equal((await db.get("SELECT is_new FROM jewelry_inventory WHERE id=?",[id])).is_new,0);
+  });
+  assert.deepEqual(before,await stockSnapshot());
+  assert.ok((await api("/catalog")).json.items.some(item=>item.id===id));
+});

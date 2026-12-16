@@ -393,7 +393,8 @@ export function PublicCatalog() {
     refinement: { filters, setFilters, options, sort, setSort },
     openTree: () => setCategoryTreeOpen(true)
   };
-  const latestItems = [...publishedItems].sort((a, b) => b.id - a.id);
+  const launches=commercialCategories.filter(c=>c.slug==="lancamentos" || removeAccents(c.name.toLowerCase())==="lancamentos");
+  const latestItems = publishedItems.filter(item=>Number(item.is_new)===1 || launches.some(c=>item.category_ids?.includes(c.id))).sort((a, b) => b.id - a.id);
   const bestSellerItems = publishedItems.filter((item) => Number(item.units_sold_30d) > 0)
     .sort((a, b) => Number(b.units_sold_30d) - Number(a.units_sold_30d) || Number(a.id) - Number(b.id));
   const promoItems = publishedItems.filter((item) => catalogPromotionForItem(item, asArray(safeData.promotions)));
@@ -430,15 +431,18 @@ export function PublicCatalog() {
     });
   }
 
-function addToOrder(item) {
-    if (!catalogItemIsAvailable(item)) return;
+  function addToOrder(item) {
+    if (!catalogItemIsAvailable(item) || Number(item.quantity) <= 0) return;
     if (!previewMode) trackCatalogEvent("product_selected", item.id, { variation_id: item.selected_variant_id || null });
     setOrderItems((currentValue) => {
       const current = asArray(currentValue);
       const orderKey = `${item.id}-${item.selected_variant_id || "produto"}-${item.selected_color || "sem-cor"}`;
       const existing = current.find((orderItem) => orderItem.order_key === orderKey);
       const increment = Math.max(1, Number(item.requested_qty || 1));
-      const maximum = Math.max(1, Number(item.quantity || increment));
+      const otherColors = current.reduce((sum, row) => row.order_key !== orderKey && stockKey(row) === stockKey(item)
+        ? sum + Number(row.qty || 0) : sum, 0);
+      const maximum = Number(item.quantity ?? increment) - otherColors;
+      if (maximum < 1) return current;
       if (existing) return current.map((orderItem) => orderItem.order_key === orderKey ? { ...orderItem, qty: Math.min(maximum, Number(orderItem.qty || 1) + increment) } : orderItem);
       return [...current, { ...item, order_key: orderKey, qty: Math.min(maximum, increment) }];
     });
@@ -544,14 +548,16 @@ function addToOrder(item) {
           addToOrder(variant ? {
             ...selectedProduct,
             selected_variant_id: variant.id,
-            selected_variant_name: variant.variation_name,
+            selected_variant_name: variantCatalogLabel(variant),
+            selected_stone: variant.stone_color || "",
+            material: variant.material || selectedProduct.material,
             selected_color: variant.selected_color || "",
             sale_value: variant.sale_value ?? selectedProduct.sale_value,
             quantity: variant.quantity ?? selectedProduct.quantity,
             requested_qty: variant.requested_qty,
             customer_notes: [
               variant.variation_name,
-              variant.selected_color && `Cor: ${variant.selected_color}`
+              variant.selected_color && `Cor: ${variant.selected_color}`,variant.stone_color && "Pedraria: "+variant.stone_color
             ].filter(Boolean).join(" · ")
           } : selectedProduct);
           setDrawer("order");
@@ -1788,6 +1794,8 @@ function CatalogProductDetail({ item, data, theme = {}, settings = {}, catalogSt
   const selectedVariant = availableVariants.find((variant) => Number(variant.id) === Number(selectedVariantId)) || availableVariants[0] || {};
   const selectedProductLink = new URL(catalogUrl(`/catalogo/produto/${item.id}`, { variant: selectedVariant.id }), window.location.origin).href;
   const colorOptions = splitColorOptions(selectedVariant.color);
+  const sameMeasure = availableVariants.filter(v=>["material","size","thickness","diameter","length","top_size_mm","thread_type"].every(k=>v[k]===selectedVariant[k]));
+  const stones = [...new Set(sameMeasure.map(v=>v.stone_color).filter(Boolean))];
   const [selectedColor, setSelectedColor] = useState(colorOptions[0] || "");
   const [quantity, setQuantity] = useState(1);
   const [quantityPrice, setQuantityPrice] = useState(null);
@@ -1890,8 +1898,15 @@ function CatalogProductDetail({ item, data, theme = {}, settings = {}, catalogSt
                       </option>
                     ))}
                 </Select>
+                {stones.length>0 && <Select label="Cor da pedraria" value={selectedVariant.stone_color || ""} onChange={stone=>{
+                  const choice=sameMeasure.find(v=>v.stone_color===stone && Number(v.quantity)>0 && (!selectedColor || splitColorOptions(v.color).includes(selectedColor)));
+                  if(choice){setSelectedVariantId(choice.id);setQuantity(1);}
+                }}>
+                  <option value="" disabled>Escolha a pedraria</option>
+                  {stones.map(stone=><option key={stone} value={stone} disabled={!sameMeasure.some(v=>v.stone_color===stone && Number(v.quantity)>0 && (!selectedColor || splitColorOptions(v.color).includes(selectedColor)))}>{stone}</option>)}
+                </Select>}
                 {colorOptions.length > 0 && (
-                  <Select label="Observação de Cor / Anodização" value={selectedColor} onChange={setSelectedColor}>
+                  <Select label="Cor da anodização" value={selectedColor} onChange={setSelectedColor}>
                       {colorOptions.map((color) => (
                       <option key={color}>{color}</option>
                     ))}
@@ -1928,7 +1943,7 @@ function CatalogProductDetail({ item, data, theme = {}, settings = {}, catalogSt
                 <button className="secondary-button" type="button" onClick={() => onAddToOrder({ ...selectedVariant, selected_color: selectedColor, requested_qty: quantity })}>Adicionar {quantity} ao carrinho</button>
               )}
               {!available && settings.whatsapp_phone && (
-                <a className="primary-button" href={whatsappCatalogUrl(`Ola! Gostaria de consultar a disponibilidade desta joia:\n\nProduto: ${productName}\nVariacao: ${variantCatalogLabel(selectedVariant)}\nMaterial: ${selectedVariant.material || item.material || "nao informado"}\nCor: ${selectedColor || selectedVariant.color || item.color || "nao informada"}\nTamanho: ${variantCatalogLabel(selectedVariant)}\nLink: ${selectedProductLink}\n\nPodem me informar prazo e valor?`, settings.whatsapp_phone)} target="_blank" rel="noreferrer">{config?.detail_consult_label ?? "Pedir pelo WhatsApp"}</a>
+                <a className="primary-button" href={whatsappCatalogUrl(`Olá! Gostaria de saber se existe previsão de reposição ou possibilidade de encomenda desta joia.\n\nProduto: ${productName}\nVariação: ${variantCatalogLabel(selectedVariant)}\nPedraria: ${selectedVariant.stone_color || "—"}\nMaterial: ${selectedVariant.material || item.material || "nao informado"}\nCor: ${selectedColor || selectedVariant.color || item.color || "nao informada"}\nTamanho: ${variantCatalogLabel(selectedVariant)}\nLink: ${selectedProductLink}\n\nPodem me informar prazo e valor?`, settings.whatsapp_phone)} target="_blank" rel="noreferrer">Consultar disponibilidade pelo WhatsApp</a>
               )}
               {!available && !settings.whatsapp_phone && (
                 <span className="form-error">WhatsApp de vendas nao configurado. Avise a administracao.</span>
@@ -1972,6 +1987,20 @@ function CatalogProductDetail({ item, data, theme = {}, settings = {}, catalogSt
   );
 }
 
+function stockKey(item) {
+  return [item.id, item.selected_variant_id || "produto"].join(":");
+}
+
+function validOrderQuantities(items) {
+  const quantities = new Map();
+  for (const item of items) {
+    if (!catalogOrderQuantityIsValid(item)) return false;
+    const key = stockKey(item);
+    quantities.set(key, (quantities.get(key) || 0) + Number(item.qty));
+  }
+  return items.every(item => catalogOrderQuantityIsValid({ ...item, qty: quantities.get(stockKey(item)) }));
+}
+
 function catalogQuoteItems(items) {
   return items.map((item) => ({
     product_id: item.id, product_variant_id: item.selected_variant_id || null, quantity: item.qty ?? 1,
@@ -1995,7 +2024,7 @@ function CatalogDrawer({ type, favorites, orderItems, orderTotal, whatsappPhone,
   const safeFavorites = asArray(favorites);
   const safeOrderItems = asArray(orderItems);
   const items = isFavorites ? safeFavorites : safeOrderItems;
-  const invalidQuantities = safeOrderItems.some((item) => !catalogOrderQuantityIsValid(item));
+  const invalidQuantities = !validOrderQuantities(safeOrderItems);
   const quoteItems = JSON.stringify({ items: catalogQuoteItems(safeOrderItems) });
   useEffect(() => {
     setCouponQuote(null);
@@ -2010,9 +2039,24 @@ function CatalogDrawer({ type, favorites, orderItems, orderTotal, whatsappPhone,
     ? `Olá! Quero ajuda com estas joias favoritas: ${safeFavorites.map((item) => item.name).join(", ")}.`
     : "Olá! Quero ajuda para escolher minhas joias favoritas no catálogo.";
   const finalTotal = couponQuote?.valid ? couponQuote.final_amount : orderTotal;
-  const message = safeOrderItems.length
-    ? `Olá! Quero agendar com estas joias: ${safeOrderItems.map((item) => `${item.qty || 1}x ${item.name}${item.customer_notes ? ` (${item.customer_notes})` : ""}`).join(", ")}. ${couponQuote?.coupon ? `Cupom: ${couponQuote.coupon.code}. ` : ""}Total aproximado: ${currency.format(asNumber(finalTotal))}.`
-    : "Olá! Quero ajuda para montar meu pedido no catálogo.";
+  const message = [
+    "Olá! Gostaria de finalizar meu pedido pelo catálogo Aura Clinic.",
+    "Produtos selecionados:",
+    ...safeOrderItems.map(item=>[
+      elegantProductName(item.name),
+      "Variação: "+(item.selected_variant_name || item.size || "—"),
+      "Cor da anodização: "+(item.selected_color || "—"),
+      "Cor da pedraria: "+(item.selected_stone || "—"),
+      "Quantidade: "+item.qty,
+      "Valor unitário: "+currency.format(item.sale_value),
+      "Subtotal: "+currency.format(item.qty*item.sale_value),
+      item.customer_notes,
+    ].filter(Boolean).join("\n")),
+    couponQuote?.coupon && "Cupom: "+couponQuote.coupon.code,
+    couponQuote?.discount_amount>0 && "Descontos: "+currency.format(couponQuote.discount_amount),
+    "Total do pedido: "+currency.format(finalTotal),
+    "Gostaria de confirmar a disponibilidade e as condições de pagamento."
+  ].filter(Boolean).join("\n\n");
 
   async function applyCoupon() {
     if (invalidQuantities) return setCouponError("Informe quantidades inteiras, maiores que zero e dentro do estoque disponível.");
@@ -2043,8 +2087,8 @@ function CatalogDrawer({ type, favorites, orderItems, orderTotal, whatsappPhone,
             <article key={item.order_key || item.id}>
               <img src={catalogImageUrl(item.photo_url)} alt={item.name} />
               <div>
-                <strong>{item.name}</strong>
-                <span>{[item.material, item.selected_color || item.color, item.selected_variant_name || item.size].map(elegantProductName).filter(Boolean).join(" · ")}</span>
+                <strong>{elegantProductName(item.name)}</strong>
+                <span>{[item.material, item.selected_color || item.color, item.selected_stone, item.selected_variant_name || item.size].map(elegantProductName).filter(Boolean).join(" · ")}</span>
                 <small>{isFavorites ? currency.format(item.sale_value || 0) : `${catalogOrderQuantityIsValid(item) ? `${item.qty ?? 1}x` : "Quantidade inválida"} · ${currency.format(item.sale_value || 0)}`}</small>
                 {!isFavorites && (
                     <label>Quantidade<input type="number" min="1" max={Math.max(1, Number(item.quantity || 1))} value={item.qty ?? 1} onChange={(event) => onUpdateOrderQuantity(item.order_key || item.id, event.target.value)} /></label>
@@ -2079,12 +2123,12 @@ function CatalogDrawer({ type, favorites, orderItems, orderTotal, whatsappPhone,
             {invalidQuantities ? (
               <>
               <button className="secondary-button" type="button" disabled>Finalizar no site</button>
-              <button className="primary-button whatsapp-checkout" type="button" disabled>Finalizar pelo WhatsApp</button>
+              <button className="primary-button whatsapp-checkout" type="button" disabled>Finalizar pedido</button>
             </>
             ) : (
               <>
               <a className="secondary-button" href={publicUrl("/comprar")}>Finalizar no site</a>
-              <a className="primary-button whatsapp-checkout" href={whatsappCatalogUrl(message, whatsappPhone)} target="_blank" rel="noreferrer"><MessageCircle size={17} /> Finalizar pelo WhatsApp</a>
+              {whatsappPhone && safeOrderItems.length ? <a className="primary-button whatsapp-checkout" href={whatsappCatalogUrl(message, whatsappPhone)} target="_blank" rel="noreferrer"><MessageCircle size={17} /> Finalizar pedido</a> : <span>{whatsappPhone ? "Carrinho vazio" : "WhatsApp da clínica não configurado"}</span>}
             </>
             )}
             {safeOrderItems.length > 0 && (
@@ -2119,7 +2163,7 @@ export function PublicCheckout() {
     setOrderItems(readCatalogStorage("aura-catalog-order", []));
   }, []);
 
-  const invalidQuantities = safeOrderItems.some((item) => !catalogOrderQuantityIsValid(item));
+  const invalidQuantities = !validOrderQuantities(safeOrderItems);
   const storedSubtotal = safeOrderItems.reduce((sum, item) => sum + asNumber(item?.sale_value) * asNumber(item?.qty, 1), 0);
   const subtotal = quote?.valid ? asNumber(quote.original_amount) : storedSubtotal;
   const total = quote?.valid ? asNumber(quote.final_amount) : subtotal;
@@ -2320,7 +2364,7 @@ export function PublicCheckout() {
                 <article key={item.id} className="sales-checkout-item">
                   <img src={catalogImageUrl(item.photo_url)} alt={item.name} />
                   <div>
-                    <strong>{item.name}</strong>
+                    <strong>{elegantProductName(item.name)}</strong>
                     <small>{[item.material, item.color, item.size].filter(Boolean).join(" · ")}</small>
                     <span>{catalogOrderQuantityIsValid(item) ? `${item.qty ?? 1}x` : "Quantidade inválida"} {" "} {currency.format(item.sale_value || 0)}</span>
                   </div>
@@ -2575,7 +2619,7 @@ export function PublicBooking() {
       setStep(4);
       return;
     }
-    if (asArray(bookingOrderItems).some((item) => !catalogOrderQuantityIsValid(item))) return setError("Corrija as quantidades das joias no pedido antes de solicitar o agendamento.");
+    if (!validOrderQuantities(asArray(bookingOrderItems))) return setError("Corrija as quantidades das joias no pedido antes de solicitar o agendamento.");
     // Última barreira antes do envio: a etapa 5 pode ter sido pulada por link
     // com query string, e o backend devolveria 400 depois do resumo inteiro.
     if (cpfError) return setError(`${cpfError} Volte à etapa "Dados" para corrigir.`);
@@ -2922,7 +2966,7 @@ function instagramCatalogUrl(handle = "") {
 
 function whatsappCatalogUrl(message, phone) {
   const digits = String(phone || "").replace(/\D/g, "");
-  const normalized = digits ? (digits.startsWith("55") ? digits : `55${digits}`) : "";
+  const normalized = digits ? (digits.length>11 && digits.startsWith("55") ? digits : `55${digits}`) : "";
   return `https://wa.me/${normalized}?text=${encodeURIComponent(message || "Olá! Vim pelo catálogo online.")}`;
 }
 

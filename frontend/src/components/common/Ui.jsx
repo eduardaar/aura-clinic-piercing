@@ -416,7 +416,10 @@ export function Select({ label, value, onChange, children, required, className =
         <SelectPrimitive.Icon className="ui-select-icon"><ChevronDown size={17} /></SelectPrimitive.Icon>
       </SelectPrimitive.Trigger>
       <SelectPrimitive.Portal container={portalContainer}>
-        <SelectPrimitive.Content className={`ui-select-content${searchable ? " is-searchable" : ""}`} position="popper" sideOffset={6}>
+        <SelectPrimitive.Content onCloseAutoFocus={event=>{
+            const search=portalContainer?.querySelector(".smart-combobox-mobile-search input");
+            if(search instanceof HTMLInputElement){event.preventDefault();search.focus({preventScroll:true});}
+          }} className={`ui-select-content${searchable ? " is-searchable" : ""}`} position="popper" sideOffset={6}>
           {searchable && <div className="ui-select-search">
             <input type="search" aria-label={`Buscar ${String(ariaLabel || (typeof label === "string" ? label : "opções")).toLowerCase()}`}
               placeholder="Buscar opções" value={query} onChange={(event) => setQuery(event.target.value)}

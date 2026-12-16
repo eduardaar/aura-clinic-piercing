@@ -33,7 +33,9 @@ function sendServiceError(res, error) {
 // HEIC ou grande demais precisa saber o que fazer.
 async function parseIndicatorPhoto(req, res) {
   try {
-    await parseUpload(privateUpload.single("photo"), req, res, { imagesOnly: true });
+    await parseUpload(privateUpload.fields([{name:"photo",maxCount:1},{name:"crop",maxCount:1}]), req, res, { imagesOnly: true });
+    req.file=req.files?.photo?.[0];
+    if(req.files?.crop && !req.file) throw new Error("Envie a foto original.");
     return true;
   } catch (error) {
     if (error?.code === "LIMIT_FILE_SIZE") {

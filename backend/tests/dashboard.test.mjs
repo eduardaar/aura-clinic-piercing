@@ -18,7 +18,7 @@
 //   todayCount      → agendamentos de hoje EXCLUINDO 'cancelado' e 'recusado'.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { req, createTenant, loginTenant, platformLogin, deleteTenant } from "./helpers.mjs";
+import { requestWithClinicalFixture as req, createTenant, loginTenant, platformLogin, deleteTenant } from "./helpers.mjs";
 
 const ctx = { platformToken: null, criadas: [] };
 
@@ -168,11 +168,12 @@ async function criarAgendamento(clinica, {
     deposit_paid_at: sinal > 0 ? `${data}T${hora}:00` : null,
     deposit_payment_method: "Pix",
     remaining_payment_method: "Pix",
-    status
+    status:status==="atendido"?"confirmado":status
   };
   if (clienteId) body.client_id = clienteId;
   const res = await clinica.api("/appointments", { method: "POST", body });
   assert.equal(res.status, 201, `falha ao criar agendamento (${data} ${hora}): ${JSON.stringify(res.json)}`);
+  if(status==="atendido") assert.equal((await clinica.api("/appointments/"+res.json.id,{method:"PATCH",body:{status}})).status,200);
   return res.json.id;
 }
 

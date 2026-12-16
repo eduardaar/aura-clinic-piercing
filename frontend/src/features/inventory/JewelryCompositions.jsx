@@ -1,3 +1,4 @@
+import { elegantProductName } from "../catalog/catalogUtils";
 import { useEffect, useRef, useState } from "react";
 import { Gem } from "lucide-react";
 import { Button, Checkbox, Input, Select, Textarea } from "../../components/common/Ui";
@@ -64,7 +65,7 @@ function ComponentCards({ components }) {
           <ItemPicture item={component} />
           <div>
             <strong>
-              {component.name} × {component.quantity}
+              {elegantProductName(component.name)} × {component.quantity}
             </strong>
             <small>{[component.variation_name, component.sku].filter(Boolean).join(" · ")}</small>
           </div>
@@ -202,7 +203,7 @@ export function JewelryCompositionEditor({ item }) {
             return (
               <div className="jewelry-composition-editor-row" key={component.editor_key ?? component.id}>
                 <div>
-                  <strong>{component.name}</strong>
+                  <strong>{elegantProductName(component.name)}</strong>
                   <small>{[component.variation_name, component.sku].filter(Boolean).join(" · ")}</small>
                 </div>
                 {itemVariants.length > 1 && (
@@ -247,7 +248,7 @@ export function JewelryCompositionEditor({ item }) {
                   type="button"
                   variant="secondary"
                   onClick={() => setComponents((rows) => rows.filter((_, rowIndex) => rowIndex !== index))}
-                  aria-label={`Remover ${component.name}`}
+                  aria-label={`Remover ${elegantProductName(component.name)}`}
                 >
                   Remover
                 </Button>
@@ -365,7 +366,7 @@ function OperationDialog({ recipe, kind, onClose, onSaved }) {
 function HistoryDialog({ item, onClose }) {
   const history = useFetch(`/jewelry/${item.product_id || item.id}/composition/history`);
   return (
-    <Modal open title={`Histórico · ${item.name}`} size="workspace" onClose={onClose}>
+    <Modal open title={`Histórico · ${elegantProductName(item.name)}`} size="workspace" onClose={onClose}>
       {history.loading && <p role="status">Carregando movimentações…</p>}
       {history.error && (
         <p className="form-error" role="alert">
@@ -378,7 +379,7 @@ function HistoryDialog({ item, onClose }) {
           <li key={row.movement_id}>
             <strong>
               {actions[row.kind]} · {row.movement_type === "Saida" ? "Saída" : row.movement_type} de{" "}
-              {row.movement_quantity} × {row.item_name}
+              {row.movement_quantity} × {elegantProductName(row.item_name)}
             </strong>
             <span>
               {dateTime.format(new Date(row.created_at))}

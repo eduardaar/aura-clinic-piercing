@@ -537,7 +537,7 @@ export async function buildReport(db, type, filters = {}, context = {}) {
     const params = [from, to];
     let sql = `SELECT sm.id,sm.movement_date,
         CASE WHEN j.can_sell THEN 'product' ELSE 'consumable' END AS item_type,
-        j.name AS item,COALESCE(v.sku,j.sku) AS sku,sm.movement_type,sm.quantity,
+        upper(left(j.name,1)) || lower(substr(j.name,2)) AS item,COALESCE(v.sku,j.sku) AS sku,sm.movement_type,sm.quantity,
         sm.notes,sm.purchase_order_id,sm.sales_order_id
       FROM stock_movements sm JOIN jewelry_inventory j ON j.id=sm.jewelry_id
       LEFT JOIN jewelry_variants v ON v.id=sm.variant_id
@@ -592,7 +592,7 @@ export async function buildReport(db, type, filters = {}, context = {}) {
         p.name AS professional, COALESCE(s.name, a.procedure) AS procedure,
         NULLIF(btrim(se.biosafety_snapshot->>'sterilization_cycle'),'') AS sterilization_cycle,
         NULLIF(btrim(se.biosafety_snapshot->>'sterilization_record'),'') AS sterilization_record,
-        j.name AS applied_jewelry,
+        upper(left(j.name,1)) || lower(substr(j.name,2)) AS applied_jewelry,
         (SELECT string_agg(COALESCE(NULLIF(btrim(m->>'batch_code'),''), 'Lote #' || (m->>'inventory_item_lot_id')), ', ')
            FROM jsonb_array_elements(CASE WHEN jsonb_typeof(se.biosafety_snapshot->'material_lots')='array'
              THEN se.biosafety_snapshot->'material_lots' ELSE '[]'::jsonb END) m) AS material_lots,
@@ -624,7 +624,7 @@ export async function buildReport(db, type, filters = {}, context = {}) {
     if (["ativo", "anulado"].includes(status)) { clauses.push("pci.status=?"); params.push(status); }
     await setPaged(`
       SELECT pci.id, a.appointment_date AS procedure_date, c.full_name AS client, pci.appointment_id,
-        p.name AS professional, pci.procedure_name AS procedure, pci.body_region, pci.jewelry_name AS jewelry,
+        p.name AS professional, pci.procedure_name AS procedure, pci.body_region, upper(left(pci.jewelry_name,1)) || lower(substr(pci.jewelry_name,2)) AS jewelry,
         pci.indicator_type, pci.indicator_brand, pci.indicator_lot, pci.indicator_date, pci.identification, pci.result,
         (pci.photo_filename IS NOT NULL) AS has_photo, pci.status, u.name AS registered_by,
         ${LOCAL_DATETIME("pci.created_at")} AS registered_at, pci.void_reason

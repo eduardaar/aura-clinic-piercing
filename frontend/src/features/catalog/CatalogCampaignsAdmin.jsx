@@ -1,3 +1,4 @@
+import { elegantProductName } from "./catalogUtils";
 // Campanhas e coleções temporárias da vitrine (Halloween, Natal, Black Friday…).
 // A campanha entra e sai do ar sozinha pelo período; os produtos continuam
 // nas categorias permanentes, com o mesmo cadastro e estoque.
@@ -288,10 +289,10 @@ function CampaignProductsModal({ campaignId, onClose }) {
                 rowKey={(row) => row.id}
                 searchPlaceholder="Buscar na campanha"
                 columns={[
-                  { key: "name", label: "Produto", render: (row) => <><strong>{row.name}</strong><br /><small>{row.sku ? `SKU ${row.sku}` : "Sem SKU"}</small></> },
+                  { key: "name", label: "Produto", render: (row) => <><strong>{elegantProductName(row.name)}</strong><br /><small>{row.sku ? `SKU ${row.sku}` : "Sem SKU"}</small></> },
                   { key: "available_quantity", label: "Estoque", align: "right", render: (row) => row.available_quantity > 0 && row.published ? row.available_quantity : <StatusBadge status={row.published ? "Sem estoque" : "Fora do catálogo"} tone="warn" /> },
                   ...(sections.length ? [{ key: "section_id", label: "Subcategoria", sortable: false, render: (row) => (
-                    <Select label={null} ariaLabel={`Subcategoria de ${row.name}`} value={row.section_id ? String(row.section_id) : ""} onChange={(value) => act(() => requestJson(`${path}/products/${row.id}`, { method: "PATCH", body: { section_id: value ? Number(value) : null } })).catch(() => {})}>
+                    <Select label={null} ariaLabel={`Subcategoria de ${elegantProductName(row.name)}`} value={row.section_id ? String(row.section_id) : ""} onChange={(value) => act(() => requestJson(`${path}/products/${row.id}`, { method: "PATCH", body: { section_id: value ? Number(value) : null } })).catch(() => {})}>
                       <option value="">Sem subcategoria</option>
                       {sections.map((section) => <option key={section.id} value={String(section.id)}>{section.name}</option>)}
                     </Select>
@@ -340,7 +341,7 @@ function CampaignPreviewModal({ campaignId, onClose }) {
               {products.map((product) => (
                 <article key={product.id} className="catalog-admin-preview-card">
                   {product.photo_url ? <img src={collectionImageUrl(product.photo_url)} alt="" /> : <span aria-hidden="true" />}
-                  <strong>{product.name}</strong>
+                  <strong>{elegantProductName(product.name)}</strong>
                   {product.sku && <small>SKU {product.sku}</small>}
                   <span>{money.format(product.sale_value || 0)}</span>
                   {product.available_quantity <= 0 && <small className="field-hint is-error">Esgotado</small>}

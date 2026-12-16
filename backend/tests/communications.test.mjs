@@ -17,3 +17,13 @@ test("todas as variáveis oficiais podem ser renderizadas sem valores indefinido
   assert.equal(result, TEMPLATE_VARIABLES.map((key) => key.toUpperCase()).join("|"));
   assert.equal(result.includes("undefined"), false);
 });
+
+test("sem e-mail do cliente a automação não usa o telefone como endereço",async()=>{
+  const {queueTemplateNotification}=await import("../src/services/communications.js");
+  let saved;
+  const db={get:async sql=>sql.includes("templates")?{channel:"email",body:"Olá",name:"Confirmação"}:{email:null},
+    run:async(_,args)=>{saved=args;}};
+  await queueTemplateNotification(db,{clientId:1,templateKey:"appointment",destination:"11911112222"});
+  assert.equal(saved[5],"");
+  assert.equal(saved[9],"failed");
+});

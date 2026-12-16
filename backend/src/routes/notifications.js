@@ -126,7 +126,7 @@ router.get("/api/notifications", withDb(async (req, res, db) => {
   const total = paging.paginated ? await countRows(db, { from: NOTIFICATION_FROM, where, params }) : rows.length;
   const items = rows.map((row) => ({
     ...row,
-    whatsapp_link: row.destination ? whatsappLink(row.destination, row.message) : ""
+    whatsapp_link: row.channel==="whatsapp" && row.destination ? whatsappLink(row.destination, row.message) : ""
   }));
   res.json(pageResponse(items, total, paging));
 }));
@@ -140,6 +140,7 @@ router.patch("/api/communication-templates/:id", withFeature("message_templates"
   if (!requireRole(req, res, ["admin"])) return;
   const current = await db.get("SELECT * FROM communication_templates WHERE id=?", [req.params.id]);
   if (!current) return res.status(404).json({ error: "Template não encontrado." });
+  if(!["whatsapp","email"].includes(req.body?.channel || current.channel)) return res.status(400).json({error:"Canal inválido."});
   const body = String(req.body?.body || "").trim();
   if (!body || body.length > 4000) return res.status(400).json({ error: "O texto deve possuir entre 1 e 4000 caracteres." });
   await db.run("UPDATE communication_templates SET name=?, channel=?, subject=?, body=?, is_active=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", [
@@ -163,6 +164,10 @@ router.patch("/api/automation-rules/:id", withFeature("message_templates", async
   if (!requireRole(req, res, ["admin"])) return;
   const current = await db.get("SELECT * FROM automation_rules WHERE id=?", [req.params.id]);
   if (!current) return res.status(404).json({ error: "Automação não encontrada." });
+  if(!["whatsapp","email"].includes(req.body?.channel || current.channel)) return res.status(400).json({error:"Canal inválido."});
+  if(!Number.isSafeInteger(Number(req.body?.offset_minutes ?? current.offset_minutes))) return res.status(400).json({error:"Intervalo inválido."});
+  if(!await db.get("SELECT 1 FROM communication_templates WHERE template_key=?",[req.body?.template_key || current.template_key]))
+    return res.status(400).json({error:"Selecione um modelo da clínica."});
   const currentSettings = typeof current.settings === "string"
     ? JSON.parse(current.settings || "{}")
     : (current.settings || {});

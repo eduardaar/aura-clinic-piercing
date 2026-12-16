@@ -4,7 +4,7 @@
 // subido pelo run-suite.mjs (auth real por token + header X-Tenant).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { req, createTenant, loginTenant, platformLogin, deleteTenant } from "./helpers.mjs";
+import { requestWithClinicalFixture as req, createTenant, loginTenant, platformLogin, deleteTenant } from "./helpers.mjs";
 import { withTenantSchema } from "../src/db/tenantSession.js";
 import { localDate } from "../src/services/utils.js";
 

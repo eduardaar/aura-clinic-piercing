@@ -75,6 +75,7 @@ export async function cancelAppointmentWithResolution(db, appointmentId, body = 
     // Atendimento cancelado não gera comissão: estorna o que estiver ativo.
     await reverseAppointmentCommissions(tx, appointment.id, { userId, reason: `${outcome === "nao_compareceu" ? "Ausência" : "Cancelamento"}: ${reason}` });
     const depositStatus = resolution === "retain_deposit" ? "retido" : resolution === "manual_refund" ? "estornado" : resolution === "client_credit" ? "creditado" : "cancelado";
+    await tx.run("UPDATE inventory_reservations SET status='cancelled',released_at=now() WHERE appointment_id=? AND status IN ('active','confirmed')",[appointment.id]);
     await tx.run(`UPDATE appointments SET status=?, no_show_at=CASE WHEN ?='nao_compareceu' THEN now() ELSE no_show_at END, remaining_value=0, deposit_status=?, financial_notes=?, updated_at=? WHERE id=?`,
       [outcome, outcome, depositStatus, `${appointment.financial_notes || ""}\n${outcome === "nao_compareceu" ? "Ausência" : "Cancelamento"} #${created.returnedId}: ${reason}`.trim(), localTimestamp(), appointment.id]);
     const after = await tx.get("SELECT * FROM appointments WHERE id=?", [appointment.id]);

@@ -7,7 +7,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createDb } from "../src/db/postgres.js";
-import { req, createTenant, loginTenant } from "./helpers.mjs";
+import { requestWithClinicalFixture as req, createTenant, loginTenant } from "./helpers.mjs";
 import { withTenantSchema } from "../src/db/tenantSession.js";
 import { deprovisionTenant } from "../src/services/tenants.js";
 

@@ -5,8 +5,8 @@ import { Modal } from "../src/components/common/Crud";
 import userEvent from "@testing-library/user-event";
 
 const options = [
-  { id: 1, name: "Argola Coração", category: "Argolas", material: "Titânio", sku: "ARG-001", quantity: 3 },
-  { id: 2, name: "Labret Azul", category: "Labrets", material: "Aço", sku: "LAB-002", quantity: 0 }
+  { id: 1, name: "Argola coração", category: "Argolas", material: "Titânio", sku: "ARG-001", quantity: 3 },
+  { id: 2, name: "Labret azul", category: "Labrets", material: "Aço", sku: "LAB-002", quantity: 0 }
 ];
 
 describe("SmartCombobox", () => {
@@ -98,14 +98,14 @@ describe("SmartCombobox", () => {
   it("exibe produto esgotado desabilitado", () => {
     render(<SmartCombobox label="Joia" value="" onChange={() => {}} options={options} />);
     fireEvent.focus(screen.getByRole("combobox"));
-    expect(screen.getByRole("option", { name: /Labret Azul/ })).toBeDisabled();
+    expect(screen.getByRole("option", { name: /Labret azul/ })).toBeDisabled();
   });
 
   it("mostra identificação, preço e estoque e fecha ao selecionar", () => {
     const onChange = vi.fn();
     render(<SmartCombobox label="Joia" value="" onChange={onChange} options={[{ ...options[0], sale_value: 197.31, variation_name: "Prata 1,2 × 8 mm" }]} />);
     fireEvent.focus(screen.getByRole("combobox"));
-    const option = screen.getByRole("option", { name: /Argola Coração/ });
+    const option = screen.getByRole("option", { name: /Argola coração/ });
     expect(option).toHaveTextContent("SKU: ARG-001");
     expect(option).toHaveTextContent("R$ 197,31");
     expect(option).toHaveTextContent("Estoque: 3 unidades");
@@ -116,7 +116,7 @@ describe("SmartCombobox", () => {
 
   it.each([
     ["imagem", (option) => option.querySelector("img")],
-    ["nome", () => screen.getByText("Argola Coração")],
+    ["nome", () => screen.getByText("Argola coração")],
     ["informações", (option) => within(option).getByText(/Argolas/)],
     ["preço", () => screen.getByText("R$ 197,31")],
     ["estoque", () => screen.getByText("Estoque: 3 unidades")],
@@ -126,7 +126,7 @@ describe("SmartCombobox", () => {
     const onSelect = vi.fn();
     render(<SmartCombobox label="Joia" value="" onChange={onChange} onSelect={onSelect} options={[{ ...options[0], photo_url: "https://example.test/jewel.jpg", sale_value: 197.31 }]} />);
     fireEvent.focus(screen.getByRole("combobox"));
-    const option = screen.getByRole("option", { name: /Argola Coração/ });
+    const option = screen.getByRole("option", { name: /Argola coração/ });
     fireEvent.click(targetFor(option));
     expect(onChange).toHaveBeenCalledWith("1");
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 1, sku: "ARG-001" }));
@@ -158,7 +158,7 @@ describe("SmartCombobox", () => {
     // O Radix só passa a ouvir cliques fora depois de um tick.
     await new Promise((resolve) => setTimeout(resolve, 10));
     fireEvent.focus(screen.getByRole("combobox"));
-    const option = screen.getByRole("option", { name: /Argola Coração/ });
+    const option = screen.getByRole("option", { name: /Argola coração/ });
     expect(option.closest(".smart-combobox-list")).toHaveAttribute("data-modal-floating");
     fireEvent.pointerDown(option);
     fireEvent.mouseDown(option);
@@ -233,7 +233,7 @@ describe("Busca por combinações de joias", () => {
 
     fireEvent.change(input, { target: { value: "rosca interna prata" } });
     const silver = within(screen.getByRole("listbox")).getByRole("option");
-    expect(within(silver).getByRole("img", { name: "Sem foto" })).toBeInTheDocument();
+    expect(within(silver).getByRole("img")).toHaveAttribute("src",expect.stringMatching(/gold.jpg$/));
     expect(silver).toHaveTextContent("R$ 99,00");
   });
 
@@ -251,4 +251,14 @@ describe("Busca por combinações de joias", () => {
     await user.click(screen.getByRole("button", { name: "Limpar filtros" }));
     expect(within(screen.getByRole("listbox")).getAllByRole("option")).toHaveLength(2);
   });
+});
+
+it("mantém uma linha por SKU legítimo mesmo com produto repetido e IDs em formatos distintos",()=>{
+  const item={id:1,name:"LABRET PONTO DE LUZ",quantity:4,variants:[{id:21,sku:"ARG-21",quantity:2},{id:22,sku:"ARG-22",quantity:2}]};
+  render(<SmartCombobox label="Joia" showVariants options={[item,{...item,id:"1"}]} />);
+  const input=screen.getByRole("combobox");
+  fireEvent.focus(input);
+  expect(within(screen.getByRole("listbox")).getAllByRole("option")).toHaveLength(2);
+  fireEvent.change(input,{target:{value:"ARG-22"}});
+  expect(within(screen.getByRole("listbox")).getByRole("option")).toHaveTextContent("Labret ponto de luz");
 });
