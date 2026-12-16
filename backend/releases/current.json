@@ -1,13 +1,27 @@
 {
-  "id": "2026-12-04-agenda-espaco-compartilhado",
+  "id": "2026-12-16-agenda-atendimento-catalogo",
   "announcements": [
     {
-      "slug": "agenda-da-equipe",
-      "title": "Tatuagem com visão do espaço compartilhado",
-      "summary": "Confira os horários ocupados pelos outros profissionais na agenda de Tatuagem.",
+      "slug": "agenda-e-revisao-do-atendimento",
+      "title": "Agenda compartilhada e revisão do atendimento",
+      "summary": "Informe a duração em horas e confira as pendências de finalização na agenda.",
       "category": "Agenda",
-      "content": "Nas clínicas com espaço compartilhado, a agenda de Tatuagem mostra o nome do profissional e o intervalo ocupado. A agenda interna e o agendamento online conferem a ocupação do espaço antes de reservar um horário."
+      "content": "A agenda considera a ocupação de toda a equipe. Ao iniciar o atendimento, registre o início. Confira as joias usadas e confirme o indicador químico aprovado ao finalizar. Após 24 horas do horário previsto, atendimentos iniciados e ainda abertos impedem novas reservas para o profissional até a regularização."
+    },
+    {
+      "slug": "assinaturas-na-anamnese-de-tatuagem",
+      "title": "Assinaturas na anamnese de tatuagem",
+      "summary": "Preencha a ficha e colha as assinaturas na própria sessão.",
+      "category": "Tatuagem",
+      "content": "Abra Anamnese do Cliente e confira a data de nascimento. Cliente e profissional assinam na tela. Para menores de 18 anos, registre também os dados do responsável, confirme a presença e solicite a assinatura dele."
+    },
+    {
+      "slug": "cores-e-pedidos-do-catalogo",
+      "title": "Cores e pedidos pelo WhatsApp",
+      "summary": "Clientes podem escolher a pedraria e a anodização entre as opções disponíveis.",
+      "category": "Catálogo",
+      "content": "Ao finalizar o pedido, o cliente pode revisar a mensagem com as peças, variações, quantidades e valores antes de enviá-la pelo WhatsApp da clínica. Para joias esgotadas, pode consultar a previsão de reposição."
     }
   ],
-  "source_digest": "742e558eea9da26138b4f48578995a75eb6b218d2e755f9fea8af45dda1a7d7c"
+  "source_digest": "863cc0194848a9dc875abfa604fc56dc486b47a646b60a08188314a6722dbba8"
 }
