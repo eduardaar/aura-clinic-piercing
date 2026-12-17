@@ -37,6 +37,8 @@ Fluxo de onboarding de um novo estúdio (novo tenant).
 
 ## (b) Dia a dia da recepção
 
+**Atualização de 17/12/2026.** A agenda bloqueia novos atendimentos do profissional que tiver pendência iniciada e aberta há mais de 24 horas desde o horário previsto. A exceção exige administrador e motivo registrado. Na finalização, somente operações que incluem perfuração exigem revisão do indicador químico. Consulte a [revisão das jornadas](./REVISAO-JORNADAS-2026-12-17.md) e o [passo a passo da anamnese de tatuagem](./TATUADOR.md).
+
 Perfil `reception` (ou `admin`). Páginas típicas: agenda, clientes, vendas. O botão **+ Novo** da barra superior abre direto Novo agendamento, Novo cliente, Nova venda ou Nova compra, conforme as permissões do usuário.
 
 1. **Login** — `/login` com código da clínica + e-mail + senha (`POST /api/login`; o e-mail é comparado sem diferenciar maiúsculas). O token é guardado no navegador e usado nas chamadas seguintes. Quem esqueceu a senha usa **Esqueci minha senha**: `POST /api/auth/forgot-password` sempre responde de forma genérica e, se a conta existir e estiver ativa, envia por e-mail um link de uso único válido por 30 minutos (`/login?t=<slug>&reset=<token>`); a tela **Criar nova senha** chama `POST /api/auth/reset-password` (mínimo de 12 caracteres) e encerra as sessões abertas.

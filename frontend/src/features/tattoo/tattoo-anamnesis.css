@@ -85,6 +85,14 @@
 .tattoo-pdf-preview { width: 100%; height: 65vh; border: 1px solid #d8c3a5; }
 @media (max-width: 640px) {
   .tattoo-anamnesis-fields, .tattoo-health-questions { grid-template-columns: 1fr; }
-  .tattoo-anamnesis-progress span:not([aria-current]) small { display: none; }
+  .tattoo-anamnesis-progress small { display: none; }
   .tattoo-anamnesis-progress { padding-block: .25rem; }
 }
+
+.tattoo-step { padding:0; margin:0; border:0; min-width:0; }
+.tattoo-risk { background:#fff3dc; border-left:4px solid #ac670c; padding:1rem; border-radius:.5rem; color:#693f09; }
+.tattoo-risk p {margin:.35rem 0}
+.tattoo-remote {width:min(100%,980px); margin:2rem auto; padding:clamp(1rem,4vw,2rem);}
+.tattoo-remote h1 {font-size:1.55rem}
+.tattoo-anamnesis-actions label {width:100%;overflow-wrap:anywhere}
+.tattoo-anamnesis-actions input {width:100%}

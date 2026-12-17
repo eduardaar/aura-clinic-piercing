@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { publicApiFetch } from "../../lib/api";
+import { publicLinkForTenant } from "../../lib/publicRoutes";
 import { Modal } from "../../components/common/Crud";
 import { Button, Checkbox, Input, Select, Textarea } from "../../components/common/Ui";
 import { formatDate } from "../../lib/utils";
@@ -20,10 +22,11 @@ const personalFields = {
   neighborhood: "Bairro",
   city: "Cidade",
   state: "UF",
-  source: "Como conheceu o profissional",
+  source: "Como nos conheceu?",
   source_detail: "Especifique a origem",
 };
 const procedureFields = {
+  date: "Data do procedimento",
   region: "Local da tatuagem",
   description: "Descrição do trabalho",
   notes: "Observações",
@@ -74,9 +77,26 @@ function personalError(personal) {
   return "";
 }
 
-function SignaturePad({ signer="cliente", strokes, onChange = (_strokes) => {}, readOnly = false }) {
+function SignaturePad({ signer = "cliente", strokes, onChange = (_strokes) => {}, readOnly = false }) {
   const [active, setActive] = useState(null);
   const drawing = useRef(null);
+  const canvas = useRef(null);
+
+  useEffect(() => {
+    if (readOnly || !canvas.current) return;
+    const ctx = canvas.current.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, 1200, 400);
+    ctx.strokeStyle = "#1c1c1c";
+    ctx.lineWidth = 4;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    for (const line of active ? [...strokes, active] : strokes) {
+      ctx.beginPath();
+      for (const [x, y] of line) ctx.lineTo(x * 1.2, y * 0.4);
+      ctx.stroke();
+    }
+  }, [active, strokes, readOnly]);
 
   function point(event) {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -110,34 +130,44 @@ function SignaturePad({ signer="cliente", strokes, onChange = (_strokes) => {}, 
 
   return (
     <div className="stack">
-      <svg
-        className={`tattoo-signature-pad ${readOnly ? "is-readonly" : ""}`}
-        viewBox="0 0 1000 1000"
-        preserveAspectRatio="none"
-        role="img"
-        aria-label={"Assinatura do "+signer}
-        onPointerDown={start}
-        onPointerMove={move}
-        onPointerUp={end}
-        onPointerCancel={end}
-        onLostPointerCapture={end}
-      >
-        {[...strokes, ...(active ? [active] : [])].map((line, index) => (
-          <polyline
-            key={
-              // biome-ignore lint/suspicious/noArrayIndexKey: strokes append in drawing order and clear together.
-              index
-            }
-            points={line.map((p) => p.join(",")).join(" ")}
-            fill="none"
-            stroke="#1C1C1C"
-            strokeWidth="2"
-            vectorEffect="non-scaling-stroke"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        ))}
-      </svg>
+      {!readOnly ? (
+        <canvas
+          ref={canvas}
+          width={1200}
+          height={400}
+          aria-label={"Assinatura do " + signer}
+          className="tattoo-signature-pad"
+          onPointerDown={start}
+          onPointerMove={move}
+          onPointerUp={end}
+          onPointerCancel={end}
+          onLostPointerCapture={end}
+        />
+      ) : (
+        <svg
+          className={`tattoo-signature-pad ${readOnly ? "is-readonly" : ""}`}
+          viewBox="0 0 1000 1000"
+          preserveAspectRatio="none"
+          role="img"
+          aria-label={"Assinatura do " + signer}
+        >
+          {[...strokes, ...(active ? [active] : [])].map((line, index) => (
+            <polyline
+              key={
+                // biome-ignore lint/suspicious/noArrayIndexKey: strokes append in drawing order and clear together.
+                index
+              }
+              points={line.map((p) => p.join(",")).join(" ")}
+              fill="none"
+              stroke="#1C1C1C"
+              strokeWidth="2"
+              vectorEffect="non-scaling-stroke"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          ))}
+        </svg>
+      )}
       {!readOnly && (
         <Button type="button" variant="secondary" disabled={!strokes.length} onClick={() => onChange([])}>
           Limpar assinatura
@@ -148,12 +178,16 @@ function SignaturePad({ signer="cliente", strokes, onChange = (_strokes) => {}, 
 }
 
 function FormStep({
+  remote,
+  received,
   step,
   form,
   setForm,
   template,
   professional,
-  signature, extra, setExtra,
+  signature,
+  extra,
+  setExtra,
   setSignature,
   confirmed,
   setConfirmed,
@@ -235,8 +269,8 @@ function FormStep({
                 {answer.answer === true && (
                   <Textarea
                     label={`Detalhamento — ${answer.label}`}
-                    required
-                    maxLength={1200}
+                    required={answer.key === "other_health"}
+                    maxLength={answer.key === "other_health" ? 4000 : 1200}
                     value={answer.detail}
                     onChange={(detail) =>
                       setForm((state) => ({
@@ -254,6 +288,12 @@ function FormStep({
   if (step === 2)
     return (
       <div className="tattoo-anamnesis-fields">
+        <Input
+          type="date"
+          label={procedureFields.date}
+          value={form.procedure.date || ""}
+          onChange={(v) => set("procedure", "date", v)}
+        />
         <Input label="Profissional responsável" value={professional} readOnly />
         <Input
           label={procedureFields.region}
@@ -286,6 +326,7 @@ function FormStep({
       <div className="stack">
         <div className="tattoo-consent">
           <p>{template.consent}</p>
+          <strong>{template.imageNotice}</strong>
           <p className="field-hint">{template.privacy}</p>
         </div>
         <Checkbox
@@ -308,19 +349,56 @@ function FormStep({
     );
   return (
     <div className="stack">
-      {ageFor(form.personal.birth_date) < 18 && <>
-        <h3>Responsável legal</h3>
-        {Object.entries({name:"Nome completo do responsável",cpf:"CPF do responsável",rg:"RG do responsável (alternativa ao CPF)",relationship:"Vínculo com o menor"}).map(([key,label]) =>
-          <Input key={key} label={label} value={form.guardian?.[key] || ""} onChange={value=>set("guardian",key,value)} />)}
-        <Checkbox checked={!!form.guardian?.present} onChange={v=>set("guardian","present",v)} label="Confirmo que o responsável legal está presente no estabelecimento durante o atendimento." />
-        <strong>Assinatura do responsável legal</strong>
-        <SignaturePad signer="responsável legal" strokes={extra.guardian_signature} onChange={v=>setExtra({...extra,guardian_signature:v})}/>
-      </>}
-      <strong>Assinatura do profissional • {professional.name || professional}</strong>
-      <SignaturePad signer="profissional" strokes={extra.professional_signature} onChange={v=>setExtra({...extra,professional_signature:v})}/>
+      {ageFor(form.personal.birth_date) < 18 && (
+        <>
+          <h3>Responsável legal</h3>
+          {Object.entries({
+            name: "Nome completo do responsável",
+            cpf: "CPF do responsável",
+            rg: "RG do responsável (alternativa ao CPF)",
+            relationship: "Vínculo com o menor",
+          }).map(([key, label]) => (
+            <Input
+              key={key}
+              label={label}
+              readOnly={received}
+              value={form.guardian?.[key] || ""}
+              onChange={(value) => set("guardian", key, value)}
+            />
+          ))}
+          {remote ? (
+            <p>O responsável deverá comparecer ao estúdio para assinar.</p>
+          ) : (
+            <>
+              <Checkbox
+                checked={!!form.guardian?.present}
+                onChange={(v) => set("guardian", "present", v)}
+                label="Confirmo que o responsável legal está presente no estabelecimento durante o atendimento."
+              />
+              <strong>Assinatura do responsável legal</strong>
+              <SignaturePad
+                signer="responsável legal"
+                strokes={extra.guardian_signature}
+                onChange={(v) => setExtra({ ...extra, guardian_signature: v })}
+              />
+            </>
+          )}
+        </>
+      )}
+      {!remote && (
+        <>
+          <strong>Assinatura do profissional • {professional.name || professional}</strong>
+          <SignaturePad
+            signer="profissional"
+            strokes={extra.professional_signature}
+            onChange={(v) => setExtra({ ...extra, professional_signature: v })}
+          />
+        </>
+      )}
       <strong>Assinatura do cliente • {form.personal.full_name}</strong>
       <SignaturePad
         strokes={signature}
+        readOnly={received}
         onChange={(value) => {
           setSignature(value);
           setConfirmed(false);
@@ -331,7 +409,11 @@ function FormStep({
         disabled={!signature.length}
         checked={confirmed}
         onChange={setConfirmed}
-        label={`Confirmo esta assinatura e a finalização da ficha de ${form.personal.full_name}.`}
+        label={
+          received
+            ? "Conferi os dados e a assinatura recebida do cliente."
+            : `Confirmo esta assinatura e a finalização da ficha de ${form.personal.full_name}.`
+        }
       />
     </div>
   );
@@ -419,6 +501,7 @@ function SignedForm({ item, getPdf }) {
       <h3>Consentimento</h3>
       <div className="tattoo-consent">
         <p>{data.template.consent}</p>
+        <strong>{data.template.imageNotice}</strong>
         <strong>{data.template.acknowledgment}</strong>
         <p className="field-hint">{data.template.privacy}</p>
       </div>
@@ -428,9 +511,25 @@ function SignedForm({ item, getPdf }) {
         </p>
       ))}
       <h3>Assinatura</h3>
+      {data.signatures?.client?.remote && (
+        <p>Cliente · assinatura remota em {dateTime.format(new Date(data.signatures.client.signed_at))}</p>
+      )}
       <SignaturePad strokes={item.signature} readOnly />
-      {data.guardian && <><strong>Responsável presente • {data.guardian.name} • {data.guardian.relationship} • {data.guardian.cpf || data.guardian.rg}</strong><SignaturePad signer="responsável legal" strokes={data.guardian_signature} readOnly /></>}
-      {data.professional_signature && <><strong>Profissional • {data.professional.name}</strong><SignaturePad signer="profissional" strokes={data.professional_signature} readOnly /></>}
+      {data.guardian && (
+        <>
+          <strong>
+            Responsável presente • {data.guardian.name} • {data.guardian.relationship} •{" "}
+            {data.guardian.cpf || data.guardian.rg}
+          </strong>
+          <SignaturePad signer="responsável legal" strokes={data.guardian_signature} readOnly />
+        </>
+      )}
+      {data.professional_signature && (
+        <>
+          <strong>Profissional • {data.professional.name}</strong>
+          <SignaturePad signer="profissional" strokes={data.professional_signature} readOnly />
+        </>
+      )}
       <div className="tattoo-anamnesis-actions">
         {!pdfUrl && (
           <Button variant="secondary" disabled={working} onClick={preview}>
@@ -458,37 +557,65 @@ function SignedForm({ item, getPdf }) {
   );
 }
 
-export function TattooAnamnesis({ clientId, appointmentId, request, getPdf, onClose }) {
+export function TattooAnamnesis({
+  clientId,
+  appointmentId,
+  request,
+  getPdf,
+  onClose,
+  initialId = null,
+  remote = false,
+}) {
   const base = `/clients/${clientId}/anamneses`;
   const historyPath = appointmentId ? `/sessions/${appointmentId}/anamnesis` : base;
+  const [link, setLink] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [sent, setSent] = useState(false);
   const [history, setHistory] = useState(null);
   const [item, setItem] = useState(null);
   const [form, setForm] = useState(null);
   const [step, setStep] = useState(0);
   const [healthPage, setHealthPage] = useState(0);
-  const [extra,setExtra] = useState({guardian_signature:[],professional_signature:[]});
+  const [extra, setExtra] = useState({ guardian_signature: [], professional_signature: [] });
   const [signature, setSignature] = useState([]);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const received = Boolean(item?.remote_submission);
+  const select = useCallback((row) => {
+    setLink("");
+    setExtra({ guardian_signature: [], professional_signature: [] });
+    setItem(row);
+    setForm(row.signed_at ? null : row.draft);
+    setStep(0);
+    setHealthPage(0);
+    setSignature(row.remote_submission?.signature || []);
+    setConfirmed(false);
+  }, []);
+
   const headings = useRef(null);
   const requestRef = useRef(request);
   requestRef.current = request;
 
   useEffect(() => {
     let mounted = true;
-    requestRef.current(historyPath, "GET").then(
-      (data) => {
-        if (mounted) setHistory(data);
-      },
-      (failure) => {
-        if (mounted) setError(failure.message);
-      },
-    );
+    async function load() {
+      const data = await requestRef.current(historyPath, "GET");
+      if (!mounted) return;
+      setHistory(data);
+      if (remote) select({ id: 1, draft: data.draft });
+      else if (initialId) {
+        const result = await requestRef.current(base + "/" + initialId, "GET");
+        if (mounted) select(result.item);
+      }
+    }
+    load().catch((failure) => {
+      if (mounted) setError(failure.message);
+    });
     return () => {
       mounted = false;
     };
-  }, [historyPath]);
+  }, [historyPath, base, initialId, remote, select]);
 
   const focusKey = item && !item.signed_at ? `${item.id}-${step}-${healthPage}` : null;
   useEffect(() => {
@@ -507,16 +634,6 @@ export function TattooAnamnesis({ clientId, appointmentId, request, getPdf, onCl
     }
   }
 
-  function select(row) {
-    setExtra({guardian_signature:[],professional_signature:[]});
-    setItem(row);
-    setForm(row.signed_at ? null : row.draft);
-    setStep(0);
-    setHealthPage(0);
-    setSignature([]);
-    setConfirmed(false);
-  }
-
   function create() {
     return run(async () => select((await request(historyPath, "POST", {})).item));
   }
@@ -527,7 +644,7 @@ export function TattooAnamnesis({ clientId, appointmentId, request, getPdf, onCl
 
   function backToHistory() {
     return run(async () => {
-      if (form && JSON.stringify(item.draft) !== JSON.stringify(form))
+      if (!received && form && JSON.stringify(item.draft) !== JSON.stringify(form))
         await request(`${base}/${item.id}`, "PATCH", { ...form, revision: item.revision });
       setHistory(await request(historyPath, "GET"));
       setItem(null);
@@ -541,7 +658,7 @@ export function TattooAnamnesis({ clientId, appointmentId, request, getPdf, onCl
       const healthOffset = sign ? 0 : healthPage * questionsPerPage;
       const healthRows = sign ? form.answers : form.answers.slice(healthOffset, healthOffset + questionsPerPage);
       const firstUnanswered = healthRows.findIndex(
-        ({ answer, detail }) => answer === null || (answer && !detail.trim()),
+        ({ key, answer, detail }) => answer === null || (key === "other_health" && answer && !detail.trim()),
       );
       const validation = [
         () => personalError(form.personal),
@@ -552,8 +669,14 @@ export function TattooAnamnesis({ clientId, appointmentId, request, getPdf, onCl
             : "",
         () => (form.accepted ? "" : "Confirme que leu e aceitou a declaração."),
         () => {
-          if(!extra.professional_signature.length) return "Colete a assinatura do profissional.";
-          if(ageFor(form.personal.birth_date)<18 && (!extra.guardian_signature.length || !form.guardian?.present || !form.guardian.relationship?.trim() || !form.guardian.name?.trim() || !(form.guardian.cpf || form.guardian.rg)))
+          if (!remote && !extra.professional_signature.length) return "Colete a assinatura do profissional.";
+          if (
+            ageFor(form.personal.birth_date) < 18 &&
+            ((!remote && (!extra.guardian_signature.length || !form.guardian?.present)) ||
+              !form.guardian?.relationship?.trim() ||
+              !form.guardian.name?.trim() ||
+              !(form.guardian.cpf || form.guardian.rg))
+          )
             return "Informe os dados do responsável, confirme a presença e colete a assinatura.";
           return confirmed && signature.length ? "" : "Desenhe e confirme a assinatura.";
         },
@@ -568,13 +691,25 @@ export function TattooAnamnesis({ clientId, appointmentId, request, getPdf, onCl
         }
       }
       const body = { ...form, revision: item.revision };
-      const result = sign
-        ? await request(`${base}/${item.id}/sign`, "POST", {
-            ...body,
-            ...extra, signature,
-            template_version: history.template.version,
-          })
-        : await request(`${base}/${item.id}`, "PATCH", body);
+      if (remote && sign) {
+        await request("", "POST", { ...body, signature, template_version: history.template.version });
+        setSent(true);
+        setForm(null);
+        setSignature([]);
+        setItem(null);
+        return;
+      }
+      const result =
+        (remote || received) && !sign
+          ? { item: { ...item, draft: form } }
+          : sign
+            ? await request(`${base}/${item.id}/sign`, "POST", {
+                ...body,
+                ...extra,
+                signature,
+                template_version: history.template.version,
+              })
+            : await request(`${base}/${item.id}`, "PATCH", body);
       setItem(result.item);
       setForm(sign ? null : result.item.draft);
       if (advance) {
@@ -584,25 +719,91 @@ export function TattooAnamnesis({ clientId, appointmentId, request, getPdf, onCl
     });
   }
 
+  function returnForCorrection() {
+    if (
+      !window.confirm("Arquivar a resposta recebida e liberar novo preenchimento? Será necessário assinar novamente.")
+    )
+      return;
+    run(async () => {
+      await request(base + "/" + item.id + "/return", "POST", { revision: item.revision });
+      setHistory(await request(historyPath, "GET"));
+      setItem(null);
+      setForm(null);
+      setSignature([]);
+    });
+  }
+
+  async function makeLink() {
+    await run(async () => {
+      const data = await request("/sessions/" + appointmentId + "/share", "POST", {});
+      const url = publicLinkForTenant("/ficha-tatuagem", data.tenant) + "#" + data.token;
+      setLink(url);
+      try {
+        await navigator.clipboard.writeText(url);
+        setCopied(true);
+      } catch {
+        setCopied(false);
+      }
+      setHistory(await request(historyPath, "GET"));
+    });
+  }
+  if (sent)
+    return (
+      <main className="tattoo-remote panel">
+        <h1>Ficha enviada</h1>
+        <p>O profissional fará a conferência e a assinatura no estúdio. Pode fechar esta página.</p>
+      </main>
+    );
+  const Container = remote ? RemoteContainer : Modal;
   return (
-    <Modal
+    <Container
       open
       title="Anamnese do Cliente"
       size="workspace"
       confirmClose={Boolean(form)}
-      dirty={Boolean(form && (JSON.stringify(item.draft) !== JSON.stringify(form) || signature.length))}
+      dirty={Boolean(
+        form &&
+          (JSON.stringify(item.draft) !== JSON.stringify(form) ||
+            (!received && signature.length) ||
+            extra.professional_signature.length ||
+            extra.guardian_signature.length),
+      )}
       onClose={() => {
         if (!busy) onClose();
       }}
     >
       <div className="tattoo-anamnesis stack">
-        {!item && history && (
+        {remote && history && (
+          <p>
+            {history.establishment} · {history.professional}
+          </p>
+        )}
+        {!remote && !item && history && (
           <>
+            {appointmentId && (
+              <div className="tattoo-anamnesis-actions">
+                <Button disabled={busy} onClick={create}>
+                  Preenchimento no estúdio
+                </Button>
+                <Button variant="secondary" disabled={busy} onClick={makeLink}>
+                  Compartilhar link para o cliente
+                </Button>
+                <small>Uso único por 24 horas. Gerar outro link ou salvar no estúdio invalida o anterior.</small>
+                {link && (
+                  <label>
+                    {copied ? "Link copiado" : "Copie o link"}
+                    <input readOnly value={link} onFocus={(event) => event.target.select()} />
+                  </label>
+                )}
+              </div>
+            )}
             <div className="tattoo-anamnesis-actions">
               <h2>Histórico de fichas</h2>
-              <Button disabled={busy} onClick={create}>
-                Nova versão
-              </Button>
+              {!appointmentId && (
+                <Button disabled={busy} onClick={create}>
+                  Nova versão avulsa
+                </Button>
+              )}
             </div>
             {history.items.length ? (
               <ul className="tattoo-list" aria-label="Fichas">
@@ -611,7 +812,7 @@ export function TattooAnamnesis({ clientId, appointmentId, request, getPdf, onCl
                     <div>
                       <strong>Versão {row.version}</strong>
                       <div>
-                        {row.signed_at ? "Assinada" : "Pendente"} ·{" "}
+                        {row.signed_at ? "Assinada" : row.received ? "Recebida · aguarda conferência" : "Pendente"} ·{" "}
                         {dateTime.format(new Date(row.signed_at || row.updated_at))}
                         {row.appointment_id ? ` · Sessão #${row.appointment_id}` : ""}
                       </div>
@@ -649,22 +850,51 @@ export function TattooAnamnesis({ clientId, appointmentId, request, getPdf, onCl
             <h2 ref={headings} tabIndex={-1}>
               {steps[step]}
             </h2>
-            <FormStep
-              step={step}
-              form={form}
-              setForm={setForm}
-              template={history.template}
-              professional={history.professional}
-              extra={extra} setExtra={setExtra} signature={signature}
-              setSignature={setSignature}
-              confirmed={confirmed}
-              setConfirmed={setConfirmed}
-              healthPage={healthPage}
-            />
+            {received && (
+              <Button variant="secondary" disabled={busy} onClick={returnForCorrection}>
+                Solicitar novo preenchimento
+              </Button>
+            )}
+            {received && (
+              <p>
+                Ficha recebida em {dateTime.format(new Date(item.remote_submission.signed_at))}. Confira as respostas
+                antes de assinar.
+              </p>
+            )}
+            {step > 0 && form.answers.some((row) => row.answer) && (
+              <div role="alert" className="tattoo-risk">
+                <strong>Atenção antes do procedimento</strong>
+                <p>
+                  {form.answers
+                    .filter((row) => row.answer)
+                    .map((row) => row.label)
+                    .join(" · ")}
+                </p>
+                Revise com o profissional os cuidados necessários.
+              </div>
+            )}
+            <fieldset className="tattoo-step" disabled={received && step < 4}>
+              <FormStep
+                remote={remote}
+                received={received}
+                step={step}
+                form={form}
+                setForm={setForm}
+                template={history.template}
+                professional={history.professional}
+                extra={extra}
+                setExtra={setExtra}
+                signature={signature}
+                setSignature={setSignature}
+                confirmed={confirmed}
+                setConfirmed={setConfirmed}
+                healthPage={healthPage}
+              />
+            </fieldset>
             <div className="tattoo-anamnesis-actions">
               <Button
                 variant="secondary"
-                disabled={busy}
+                disabled={busy || (remote && !step)}
                 onClick={() => {
                   if (!step) {
                     backToHistory();
@@ -673,9 +903,10 @@ export function TattooAnamnesis({ clientId, appointmentId, request, getPdf, onCl
                   setError("");
                   if (step === 1 && healthPage > 0) setHealthPage(healthPage - 1);
                   else {
-                    if(step===4){
-                      setSignature([]);setConfirmed(false);
-                      setExtra({professional_signature:[],guardian_signature:[]});
+                    if (step === 4) {
+                      if (!received) setSignature([]);
+                      setConfirmed(false);
+                      setExtra({ professional_signature: [], guardian_signature: [] });
                     }
                     setStep(step - 1);
                   }
@@ -683,16 +914,18 @@ export function TattooAnamnesis({ clientId, appointmentId, request, getPdf, onCl
               >
                 {step ? "Voltar" : "Histórico"}
               </Button>
-              <Button variant="secondary" disabled={busy} onClick={() => save()}>
-                Salvar rascunho
-              </Button>
+              {!remote && !received && (
+                <Button variant="secondary" disabled={busy} onClick={() => save()}>
+                  Salvar rascunho
+                </Button>
+              )}
               {step < 4 ? (
                 <Button disabled={busy} onClick={() => save({ advance: true })}>
                   Avançar
                 </Button>
               ) : (
                 <Button disabled={busy || !confirmed} onClick={() => save({ sign: true })}>
-                  Assinar e finalizar
+                  {remote ? "Assinar e enviar" : "Assinar e finalizar"}
                 </Button>
               )}
             </div>
@@ -704,6 +937,32 @@ export function TattooAnamnesis({ clientId, appointmentId, request, getPdf, onCl
           </p>
         )}
       </div>
-    </Modal>
+    </Container>
+  );
+}
+
+function RemoteContainer({ children }) {
+  return (
+    <main className="panel tattoo-remote">
+      <h1>Ficha de anamnese</h1>
+      {children}
+    </main>
+  );
+}
+
+export function RemoteTattooForm() {
+  const [token] = useState(() => window.location.hash.slice(1));
+  async function request(_path, _method, submission) {
+    const result = await publicApiFetch("/public/tattoo-form", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token, submission }),
+    });
+    const data = await result.json();
+    if (!result.ok) throw new Error(data.error || "Não foi possível acessar a ficha.");
+    return data;
+  }
+  return (
+    <TattooAnamnesis remote clientId={null} appointmentId={null} request={request} getPdf={null} onClose={() => {}} />
   );
 }

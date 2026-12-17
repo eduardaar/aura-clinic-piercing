@@ -42,6 +42,15 @@ export function imageTransformStyle(transform = {}) {
   };
 }
 
+// A mídia móvel pode ter foco e zoom próprios. Mantenha o enquadramento
+// anterior quando o catálogo ainda não tem um ajuste específico.
+export function bannerImageStyle(banner,desktop) {
+  const style = imageTransformStyle(desktop);
+  if (!banner.mobile_image_url || !banner.mobile_image_transform) return style;
+  const mobile = imageTransformStyle(banner.mobile_image_transform);
+  return {...style,"--banner-fit":mobile.objectFit,"--banner-position":mobile.objectPosition,"--banner-transform":mobile.transform};
+}
+
 export function ImageEditor({ file, src, initialTransform, aspectRatio = "16/5", contextLabel = "imagem", onCancel, onConfirm }) {
   const [transform, setTransform] = useState(() => normalizeImageTransform(initialTransform, aspectRatio));
   const [dragging, setDragging] = useState(false);

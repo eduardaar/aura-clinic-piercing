@@ -545,10 +545,12 @@ export async function quotePublicSalesOrder(db, body = {}) {
   const items = await prepareSalesOrderItems(db, body, true);
   if (!items.length) throw new SalesOrderValidationError("Adicione ao menos um item ao carrinho.");
   assertProductOnlyOrder(body, items);
-  return (await priceSalesOrder(db, {
+  const {publicPrice} = await priceSalesOrder(db, {
     items, couponCode: body.coupon_code, publicOrder: true,
     clientId: await resolveExistingClientId(db, body, true),
-  })).publicPrice;
+  });
+  // Preços atuais na mesma ordem das linhas enviadas, inclusive cores do mesmo SKU.
+  return {...publicPrice, unit_prices:items.map(item=>item.unit_price)};
 }
 
 export async function createSalesOrder(db, body, user, { req = null } = {}) {

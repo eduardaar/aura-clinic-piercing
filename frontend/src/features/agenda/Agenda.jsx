@@ -1,3 +1,4 @@
+import { isPiercing } from "../../../../backend/src/config/procedureType.js";
 // Feature extraída de main.jsx durante a modularização. Comportamento preservado.
 import "./review.css";
 import { elegantProductName } from "../catalog/catalogUtils";
@@ -740,7 +741,7 @@ export function VisualCalendar({ navigationTarget, onOpenSettings, features = []
   const reviews=asArray(reviewData);
   const [createSeed, changeSeed] = useState(null);
   function setCreateSeed(seed){
-    if(seed && reviews.some(row=>row.overdue && Number(row.professional_id)===Number(asObject(readStoredSession()?.user).professional_id))){
+    if(seed && readStoredSession()?.user?.role !== "admin" && reviews.some(row=>row.overdue && Number(row.professional_id)===Number(asObject(readStoredSession()?.user).professional_id))){
       document.getElementById("pending-reviews")?.focus();
       return;
     }
@@ -832,7 +833,7 @@ export function VisualCalendar({ navigationTarget, onOpenSettings, features = []
         </div>
       </CollapsibleIndicators>
       {reviews.length>0 && <section className="panel stack" id="pending-reviews" tabIndex={-1}>
-        <strong>{reviews.some(row=>row.overdue)?"Existem atendimentos anteriores pendentes de finalização. Regularize os atrasados para voltar a agendar.":"Aguardando finalização"}</strong>
+        <strong>{reviews.some(row=>row.overdue)?"Há pendências vencidas. O bloqueio vale apenas para o profissional responsável.":"Aguardando finalização"}</strong>
         {reviews.map(row=><Button key={row.id} variant="secondary" onClick={async()=>{
           if(row.tattoo_project_id) {window.location.assign("/app/tatuagem?professional_id="+row.professional_id+"&pending=1");return;}
           const response=await apiFetch("/appointments?id="+row.id);
@@ -1442,6 +1443,14 @@ export function AppointmentCreateModal({ appointments=[],reviews=[], seed, optio
     if (!errors.length) setActiveStep("operation");
   }
 
+  const [overrideReason,setOverrideReason] = useState("");
+  const [overrideRequested,setOverrideRequested] = useState(false);
+  const admin = currentUser.role === "admin";
+  useEffect(()=>{
+    setOverrideReason("");
+    setOverrideRequested(false);
+  },[seed,form.professional_id]);
+  const blocked = reviews.some(row=>row.overdue && Number(row.professional_id)===Number(form.professional_id));
   const scheduleWindow=appointmentWindow(form.appointment_date,form.appointment_time,
     normalizeAppointmentFormItems(form,safeServices,safeJewelry).reduce((sum,item)=>sum+item.duration_minutes,0),appointments);
   async function submit(event) {
@@ -1456,13 +1465,14 @@ export function AppointmentCreateModal({ appointments=[],reviews=[], seed, optio
       setActiveStep("schedule");
       return;
     }
-    if(reviews.some(row=>row.overdue && Number(row.professional_id)===Number(form.professional_id))){
+    if(blocked && !admin){
       onClose();
       document.getElementById("pending-reviews")?.focus();
       return;
     }
     const priced = priceAppointmentDraft(form, safeServices, safeJewelry);
     const body = { ...priced, deposit_value: moneyNumber(priced.deposit_value), appointment_items: normalizeAppointmentFormItems(form, safeServices, safeJewelry) };
+    if(admin && (blocked || overrideRequested)) body.schedule_override_reason = overrideReason;
     delete body.deposit_manual;
     body.deposit_status = form.deposit_status || "pendente";
     body.deposit_payment_method = form.deposit_payment_method || "Pix";
@@ -1487,6 +1497,7 @@ export function AppointmentCreateModal({ appointments=[],reviews=[], seed, optio
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
       if(data.error?.includes("pendentes de finalização")){
+        if(admin){setOverrideRequested(true); return setError(data.error);}
         onClose();
         document.getElementById("pending-reviews")?.focus();
         window.alert(data.error);
@@ -1539,6 +1550,8 @@ export function AppointmentCreateModal({ appointments=[],reviews=[], seed, optio
           ) : null}
         onSubmit={submit}
       >
+        {admin && (blocked || overrideRequested) && activeStep==="operation" &&
+          <Input label="Pendência vencida · Motivo da liberação administrativa" required value={overrideReason} onChange={setOverrideReason} />}
         <StepNavigator
           steps={[{ id: "schedule", label: "Agenda", description: "Cliente e horário" }, { id: "operation", label: "Atendimento", description: "Itens e valores" }]}
           currentStep={activeStep}
@@ -1655,6 +1668,8 @@ function PublicBookingStatusHistory({ appointmentId }) {
 
 export function AppointmentQuickModal({ appointment, options, services, procedures, onClose, onSaved, features = [], onUpgrade, initialAction = "" }) {
   const initializedAppointment = useRef(null);
+  const [releaseReason,setReleaseReason]=useState(null);
+  useEffect(()=>setReleaseReason(null),[appointment?.id]);
   const [form, setForm] = useState(/** @type {Record<string, any>} */ ({ appointment_date: "", appointment_time: "", status: "pendente", notes: "", reschedule_reason: "" }));
   const [payments, setPayments] = useState(() => [newPaymentRow()]);
   // A grade nasce com uma linha padrão (o restante). Enquanto a pessoa não
@@ -1897,6 +1912,7 @@ export function AppointmentQuickModal({ appointment, options, services, procedur
       ? Object.fromEntries(NON_FINANCIAL_PATCH_FIELDS.filter((field) => form[field] !== undefined).map((field) => [field, form[field]]))
       : appointmentPatchPayload(form, safeServices, safeJewelry, { depositDirty });
     const payload = { ...base, ...patch };
+    if (releaseReason!==null) payload.schedule_override_reason=releaseReason;
     payload.reason = scheduleChanged ? form.reschedule_reason : (patch.reason ?? (needsChangeReason ? changeReason.trim() : undefined));
     const response = await apiFetch(`/appointments/${appointment.id}`, {
       method: "PATCH",
@@ -1905,6 +1921,7 @@ export function AppointmentQuickModal({ appointment, options, services, procedur
     });
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
+      if(currentUser.role==="admin" && data.error?.includes("liberação administrativa")) setReleaseReason(releaseReason || "");
       setError(data.error || "Não foi possível atualizar o agendamento.");
       return;
     }
@@ -1915,9 +1932,21 @@ export function AppointmentQuickModal({ appointment, options, services, procedur
   const [reviewKey,setReviewKey]=useState("");
   const [reviewedId,setReviewedId]=useState(null);
   useEffect(()=>{ if(!appointment) setReviewedId(null); },[appointment]);
+  const proceduresToCheck = asArray(form.appointment_items).filter(row=>row.service_id || row.procedure_id);
+  const needsIndicator = (proceduresToCheck.length ? proceduresToCheck : [appointment]).some(row=>{
+    const service = safeServices.find(item=>Number(item.id)===Number(row?.service_id));
+    const saved = asArray(appointment?.items).find(item=>
+      Number(item.service_id || 0)===Number(row?.service_id || 0) &&
+      Number(item.procedure_id || 0)===Number(row?.procedure_id || 0)
+    );
+    const procedure = asArray(procedures).find(item=>Number(item.id)===Number(row?.procedure_id));
+    const parent = safeServices.find(item=>item.id===procedure?.service_id);
+    const category = saved?.service_rules_snapshot?.category || saved?.service_category || service?.category || parent?.category || row?.service_category;
+    return isPiercing(category,service?.name || parent?.name || saved?.service_name || procedure?.name || appointment?.procedure);
+  });
   const confirmedReview=Boolean(appointment && reviewKey && reviewedId===reviewKey);
   async function completeAppointment() {
-    if(!attended && !confirmedReview) return setError("Confirme a revisão do indicador químico.");
+    if(needsIndicator && !attended && !confirmedReview) return setError("Confirme a revisão do indicador químico.");
     if (completing) return;
     if (materialConsumption === undefined) return setError(
         "Aguarde a conferência dos materiais do atendimento. Se houver falha de conexão, tente novamente.",
@@ -2021,6 +2050,7 @@ export function AppointmentQuickModal({ appointment, options, services, procedur
             ) : null}
         >
           <ValidationSummary errors={error ? [error] : []} />
+          {releaseReason!==null && <Input label="Motivo da liberação administrativa" value={releaseReason} onChange={setReleaseReason} required/>}
           <div className="appointment-workspace-pair">
             <div className="soft-card">
               <strong>{personName(appointment)}</strong>
@@ -2131,7 +2161,7 @@ export function AppointmentQuickModal({ appointment, options, services, procedur
             {/* Fora da condição acima: o indicador químico continua visível e
                 registrável depois que o atendimento é finalizado. */}
             <ChemicalIndicatorPanel onReviewChange={setReviewKey} appointment={appointment} canEdit={can(currentUser, "clinical_files.edit")} />
-            {!attended && <Checkbox disabled={!reviewKey} checked={confirmedReview} onChange={value=>setReviewedId(value?reviewKey:null)} label="Revisei e confirmo o indicador químico aprovado deste atendimento."/>}
+            {needsIndicator && !attended && <Checkbox disabled={!reviewKey} checked={confirmedReview} onChange={value=>setReviewedId(value?reviewKey:null)} label="Revisei e confirmo o indicador químico aprovado deste atendimento."/>}
           </div>
           <section className="soft-card stack" aria-label="Conferência financeira">
             <div className="section-inline-header">
@@ -2275,6 +2305,10 @@ export function AppointmentQuickModal({ appointment, options, services, procedur
       )}
     </Modal>
   );
+}
+
+function professionalCategoryLabel(professional) {
+  return professional.professional_category === "tattoo" ? "Tatuador" : "Body Piercer";
 }
 
 /**
@@ -2630,8 +2664,8 @@ export function BookingAdmin({ onBack, initialTab, features = [], onUpgrade }) {
             ]}
             columns={[
               { key: "name", label: "Nome" },
-              { key: "specialty", label: "Especialidade", value: (professional) => professional.specialty || "Body Piercer", render: (professional) => professional.specialty || "Body Piercer" },
-              { key: "professional_category", label: "Categoria", value: (professional) => professional.professional_category === "tattoo" ? "Tatuador" : "Body Piercer" },
+              { key: "specialty", label: "Especialidade", value: (professional) => professional.specialty || professionalCategoryLabel(professional), render: (professional) => professional.specialty || professionalCategoryLabel(professional) },
+              { key: "professional_category", label: "Categoria", value: professionalCategoryLabel, render: professionalCategoryLabel },
               { key: "phone", label: "Contato", value: (professional) => [professional.phone, professional.email].filter(Boolean).join(" · ") || "Sem contato", render: (professional) => [professional.phone, professional.email].filter(Boolean).join(" · ") || "Sem contato" },
               { key: "service_ids", label: "Serviços", value: (professional) => asArray(professional.service_ids).length, render: (professional) => asArray(professional.service_ids).length ? `${asArray(professional.service_ids).length} serviço(s)` : "Sem vínculo" },
               ...(canSeeCommission ? [{

@@ -101,7 +101,7 @@ function App() {
   const legalDocumentKey = publicRoute?.documentKey || null;
   const isLegalPage = Boolean(legalDocumentKey);
   const isPlatform = publicRoute?.id === "platform";
-  const isPublicTerm = publicRoute?.id === "public-term";
+  const isPublicTerm = ["public-term","public-tattoo"].includes(publicRoute?.id);
   const isInternalApp = isAppPath(currentPathname);
   // Landing de marketing: raiz "/" sem sessão. Com sessão, "/" é o app.
   const isLanding = publicRoute?.id === "landing";
@@ -419,7 +419,7 @@ function App() {
             <div className="topbar-trial-notice" title={`Teste grátis: ${trialDays} dia(s) restante(s).`}>
               <Sparkles size={14} aria-hidden="true" />
               <span className="topbar-trial-full">Teste grátis: <strong>{trialDays} dia(s)</strong> restante(s).</span>
-              <span className="topbar-trial-compact">Teste: <strong>{trialDays} dias</strong></span>
+              <span className="topbar-trial-compact">Teste <strong>{trialDays} {trialDays === 1 ? "dia" : "dias"}</strong></span>
             </div>
           )}
           <div className="topbar-page-context">
@@ -427,7 +427,7 @@ function App() {
             <strong>{activePage === "dashboard" ? "Visão geral" : pageTitle(activePage)}</strong>
           </div>
           <div className="topbar-actions">
-            {normalizedSession.user?.role !== "tattoo" && <>
+            {activePage==="tattoo" ? <div id="tattoo-actions" className="topbar-actions" /> : normalizedSession.user?.role !== "tattoo" && <>
             <DropdownMenu.Root>
               <DropdownMenu.Trigger className="primary-button" aria-label="Criar novo registro"><Plus size={17} /> Novo</DropdownMenu.Trigger>
               <DropdownMenu.Portal>

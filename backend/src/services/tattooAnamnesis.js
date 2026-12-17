@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto";
 import PDFDocument from "pdfkit";
 import { recordAudit } from "./audit.js";
 import { FinancialRuleError, parseMoneyInputCents } from "./finance.js";
@@ -26,16 +27,15 @@ const questions = [
   ["acne_medication", "Faz uso de medicamentos para acne?"],
   ["oncology", "Possui antecedentes oncológicos?"],
   ["other_health", "Possui algum outro problema de saúde não mencionado?"],
-  ["medication", "Faz uso de medicamentos atualmente?"],
-  ["other_condition", "Deseja informar alguma outra condição de saúde relevante?"],
 ].map(([key, label]) => ({ key, label }));
 
 const templateText = {
-  version: 1,
+  version: 2,
   questions,
   consent:
-    "Declaro que as informações fornecidas nesta ficha são verdadeiras e completas. Estou ciente de que devo informar ao profissional qualquer condição de saúde, alergia, uso de medicamentos ou alteração que possa interferir na realização do procedimento.\n\n" +
-    "Autorizo a realização do procedimento de tatuagem após receber as orientações pertinentes e esclarecer minhas dúvidas. Comprometo-me a seguir os cuidados recomendados após o procedimento.",
+    "Autorizo a realização do procedimento, bem como o registro fotográfico do antes e depois para documentação e divulgação em redes sociais ou qualquer material publicitário. Comprometo-me a seguir todos os cuidados orientados após o procedimento. Declaro serem verdadeiras todas as informações acima, isentando qualquer responsabilidade do(a) profissional por informações omitidas nesta avaliação.",
+  imageNotice:
+    "Para fotos e divulgação, prevalecem as autorizações específicas marcadas abaixo. As opções desmarcadas indicam recusa.",
   acknowledgment: "Declaro que li, compreendi e concordo com as informações acima.",
   privacy:
     "O estabelecimento utiliza os dados desta ficha para avaliar o atendimento de tatuagem, registrar seu consentimento e manter seu histórico. As informações de saúde e a assinatura ficam disponíveis ao profissional autorizado. Fale com o estabelecimento para consultar seus dados ou exercer seus direitos de privacidade.",
@@ -59,12 +59,13 @@ export const tattooPersonalFields = {
   neighborhood: "Bairro",
   city: "Cidade",
   state: "UF",
-  source: "Como conheceu o profissional",
+  source: "Como nos conheceu?",
   source_detail: "Origem informada",
 };
 
 const sources = ["Instagram", "Facebook", "Indicação", "Outros"];
 export const tattooProcedureFields = {
+  date: "Data do procedimento",
   region: "Local da tatuagem",
   description: "Descrição do trabalho",
   notes: "Observações",
@@ -88,6 +89,21 @@ function normalizeFields(fields, input, limit) {
   );
 }
 
+// O modelo anterior tinha duas perguntas adicionais. Ao retomar um rascunho,
+// mantenha as respostas positivas visíveis e solicite aceite do novo termo.
+export function restoreTattooDraft(draft) {
+  const answers = draft?.answers || [];
+  const legacy = answers.filter(({ key }) => key === "medication" || key === "other_condition");
+  if (!legacy.length) return normalizeTattooAnamnesis(draft);
+  const details = legacy.filter((item) => item.answer === true).map((item) =>
+    [item.key === "medication" ? "Uso de medicamentos" : "Outra condição", item.detail || "Sim"].join(": "),
+  );
+  const restored = answers.map((item) => item.key === "other_health" && details.length
+    ? { ...item, answer: true, detail: [item.detail, ...details].filter(Boolean).join("\n") }
+    : item);
+  return normalizeTattooAnamnesis({ ...draft, answers: restored, accepted: false, image: {} });
+}
+
 export function normalizeTattooAnamnesis(body, { signing = false, today = localDate() } = {}) {
   const personal = normalizeFields(tattooPersonalFields, body?.personal, 220);
   const procedure = {
@@ -96,14 +112,15 @@ export function normalizeTattooAnamnesis(body, { signing = false, today = localD
   };
   const submitted = Array.isArray(body?.answers) ? body.answers : [];
   const byKey = new Map(submitted.map((answer) => [answer?.key, answer]));
-  if (submitted.length > questions.length || byKey.size !== submitted.length)
+  if (submitted.length > 21 || byKey.size !== submitted.length)
     throw new FinancialRuleError("Envie uma resposta por pergunta da avaliação de saúde.");
   const answers = questions.map(({ key, label }) => {
     const input = byKey.get(key);
     const answer = typeof input?.answer === "boolean" ? input.answer : null;
-    const detail = answer ? boundedText(input?.detail, "o detalhamento de saúde", { limit: 1200 }) : "";
+    const detail = answer ? boundedText(input?.detail, "o detalhamento de saúde", { limit: key === "other_health" ? 4000 : 1200 }) : "";
     if (signing && answer === null) throw new FinancialRuleError(`Responda: ${label}`);
-    if (signing && answer && !detail) throw new FinancialRuleError(`Detalhe a resposta: ${label}`);
+    if (signing && key === "other_health" && answer && !detail)
+      throw new FinancialRuleError(`Detalhe a resposta: ${label}`);
     return { key, label, answer, detail };
   });
   const accepted = body?.accepted === true;
@@ -121,19 +138,32 @@ export function normalizeTattooAnamnesis(body, { signing = false, today = localD
       throw new FinancialRuleError("Informe um e-mail válido.");
     if (personal.source === "Outros" && !personal.source_detail)
       throw new FinancialRuleError("Informe como conheceu o profissional.");
+    if (procedure.date && !validBookingDate(procedure.date))
+      throw new FinancialRuleError("Data do procedimento inválida.");
     if (procedure.value !== "")
       procedure.value = (parseMoneyInputCents(procedure.value, "Valor do procedimento") / 100).toFixed(2);
     if (!accepted) throw new FinancialRuleError("Confirme que leu e aceitou a declaração.");
   }
-  const guardian = age !== null && age < 18 ? {
-    ...normalizeFields({name:"Nome do responsável",cpf:"CPF",rg:"RG",relationship:"Vínculo"}, body?.guardian, 160),
-    present: body?.guardian?.present === true,
-  } : null;
+  const guardian =
+    age !== null && age < 18
+      ? {
+          ...normalizeFields(
+            { name: "Nome do responsável", cpf: "CPF", rg: "RG", relationship: "Vínculo" },
+            body?.guardian,
+            160,
+          ),
+          present: body?.guardian?.present === true,
+        }
+      : null;
   if (signing && guardian) {
     if (guardian.name.split(/\s+/).length < 2 || !guardian.relationship || !guardian.present)
       throw new FinancialRuleError("Informe nome completo, vínculo e confirme a presença do responsável legal.");
     const document = parseTaxId(guardian.cpf);
-    if (guardian.cpf ? !document.ok || document.type !== "CPF" || document.value === personal.cpf : !/\d{3}/.test(guardian.rg.replace(/\D/g,"")))
+    if (
+      guardian.cpf
+        ? !document.ok || document.type !== "CPF" || document.value === personal.cpf
+        : !/\d{3}/.test(guardian.rg.replace(/\D/g, ""))
+    )
       throw new FinancialRuleError("Informe CPF válido ou RG do responsável.");
   }
   return { personal, age, answers, procedure, accepted, image, guardian };
@@ -187,7 +217,7 @@ function audit(db, req, id, action) {
 export async function listTattooAnamneses(db, professionalId, clientId, appointmentId = null) {
   const client = await authorizedClient(db, professionalId, clientId);
   return db.all(
-    `${clientTree} SELECT id, client_id, appointment_id, version, signed_at, updated_at
+    `${clientTree} SELECT id, client_id, appointment_id, version, signed_at, updated_at, remote_submission IS NOT NULL AS received
      FROM tattoo_anamnesis_versions WHERE client_id IN (SELECT id FROM linked_clients) AND professional_id=?
      ${appointmentId === null ? "" : "AND appointment_id=?"}
      AND (client_id=? OR signed_at IS NOT NULL) ORDER BY id DESC`,
@@ -212,6 +242,7 @@ export async function readTattooAnamnesis(db, req, professionalId, clientId, id,
   const client = await authorizedClient(db, professionalId, clientId);
   const row = await findVersion(db, professionalId, client.id, id);
   await audit(db, req, row.id, action);
+  if (!row.signed_at) row.draft = restoreTattooDraft(row.remote_submission?.form || row.draft);
   return row;
 }
 
@@ -226,6 +257,7 @@ export async function newTattooAnamnesis(db, req, professional, clientId, appoin
     );
     if (existing) {
       await audit(tx, req, existing.id, "anamnesis_view");
+      existing.draft = restoreTattooDraft(existing.remote_submission?.form || existing.draft);
       return existing;
     }
     const version = await tx.get(
@@ -250,7 +282,12 @@ export async function newTattooAnamnesis(db, req, professional, clientId, appoin
       cpf: client.cpf || client.tax_id || previous?.snapshot?.personal.cpf,
     };
     const procedure = appointment
-      ? { region: appointment.piercing_region, description: appointment.description, value: appointment.total_value }
+      ? {
+          date: appointment.appointment_date,
+          region: appointment.piercing_region,
+          description: appointment.description,
+          value: appointment.total_value,
+        }
       : {};
     const row = await tx.get(
       `INSERT INTO tattoo_anamnesis_versions (client_id, professional_id, appointment_id, version, draft)
@@ -260,7 +297,7 @@ export async function newTattooAnamnesis(db, req, professional, clientId, appoin
         professional.id,
         appointment?.id ?? null,
         version.next,
-        normalizeTattooAnamnesis({ personal, procedure, answers: previous?.snapshot?.answers }),
+        restoreTattooDraft({ personal, procedure, answers: previous?.snapshot?.answers }),
       ],
     );
     await audit(tx, req, row.id, "anamnesis_draft_create");
@@ -275,20 +312,41 @@ export async function saveTattooAnamnesis(db, req, professional, clientId, id, s
     if (row.signed_at) throw new FinancialRuleError("A ficha já foi assinada. Crie uma nova versão.", 409);
     if (req.body?.revision !== row.revision)
       throw new FinancialRuleError("Esta ficha foi atualizada em outra tela. Reabra o rascunho.", 409);
-    const form = normalizeTattooAnamnesis(req.body, { signing });
+    const remote = row.remote_submission;
+    if (remote && !signing)
+      throw new FinancialRuleError("A ficha enviada pelo cliente está bloqueada para edição.", 409);
+    const input = remote
+      ? { ...remote.form, guardian: { ...remote.form.guardian, present: req.body.guardian?.present } }
+      : req.body;
+    const form = normalizeTattooAnamnesis(input, { signing });
+    if (
+      remote &&
+      (remote.template_version !== tattooAnamnesisTemplate.version ||
+        Boolean(form.guardian) !== Boolean(remote.form.guardian))
+    )
+      throw new FinancialRuleError("Confira a idade e o modelo. Solicite uma nova assinatura.", 409);
     let updated;
     if (signing) {
       if (req.body?.template_version !== tattooAnamnesisTemplate.version)
         throw new FinancialRuleError("O modelo foi atualizado. Reabra a ficha antes de assinar.", 409);
-      const signature = validateTattooSignature(req.body?.signature);
-      if (!req.body.professional_signature?.length) throw new FinancialRuleError("Assinatura do profissional obrigatória.");
+      const signature = validateTattooSignature(remote?.signature || req.body?.signature);
+      if (!req.body.professional_signature?.length)
+        throw new FinancialRuleError("Assinatura do profissional obrigatória.");
       const professionalSignature = validateTattooSignature(req.body.professional_signature);
       const guardianSignature = form.guardian ? validateTattooSignature(req.body.guardian_signature) : null;
-      if (JSON.stringify(signature) === JSON.stringify(professionalSignature) ||
-          (guardianSignature && [signature, professionalSignature].some(value => JSON.stringify(value) === JSON.stringify(guardianSignature))))
+      if (
+        JSON.stringify(signature) === JSON.stringify(professionalSignature) ||
+        (guardianSignature &&
+          [signature, professionalSignature].some(
+            (value) => JSON.stringify(value) === JSON.stringify(guardianSignature),
+          ))
+      )
         throw new FinancialRuleError("Colete cada assinatura separadamente.");
-      if(client.birth_date && String(client.birth_date).slice(0,10)!==form.personal.birth_date)
-        throw new FinancialRuleError("A data de nascimento diverge do cadastro. Confira os dados antes de assinar.",409);
+      if (client.birth_date && String(client.birth_date).slice(0, 10) !== form.personal.birth_date)
+        throw new FinancialRuleError(
+          "A data de nascimento diverge do cadastro. Confira os dados antes de assinar.",
+          409,
+        );
       const cpf = form.personal.cpf;
       const registered = parseTaxId(client.cpf || client.tax_id);
       if (registered.ok && registered.value !== cpf)
@@ -318,19 +376,19 @@ export async function saveTattooAnamnesis(db, req, professional, clientId, id, s
         version: row.version,
         signed_at: signedAt,
         signatures: {
-          client:{name:form.personal.full_name,signed_at:signedAt},
-          professional:{name:professional.name,user_id:req.user.id,signed_at:signedAt},
-          guardian:form.guardian ? {name:form.guardian.name,signed_at:signedAt} : null,
+          client: { name: form.personal.full_name, signed_at: remote?.signed_at || signedAt, remote: Boolean(remote) },
+          professional: { name: professional.name, user_id: req.user.id, signed_at: signedAt },
+          guardian: form.guardian ? { name: form.guardian.name, signed_at: signedAt } : null,
         },
       };
       updated = await tx.get(
-        `UPDATE tattoo_anamnesis_versions SET draft='{}', snapshot=?, signature=?, signed_at=?,
+        `UPDATE tattoo_anamnesis_versions SET share_hash=NULL,share_expires_at=NULL,remote_submission=NULL,draft='{}', snapshot=?, signature=?, signed_at=?,
           revision=revision+1, updated_at=now() WHERE id=? RETURNING *`,
         [snapshot, JSON.stringify(signature), signedAt, row.id],
       );
     } else {
       updated = await tx.get(
-        `UPDATE tattoo_anamnesis_versions SET draft=?, revision=revision+1, updated_at=now()
+        `UPDATE tattoo_anamnesis_versions SET share_hash=NULL,share_expires_at=NULL,draft=?, revision=revision+1, updated_at=now()
          WHERE id=? RETURNING *`,
         [form, row.id],
       );
@@ -398,6 +456,9 @@ export function writeTattooAnamnesisPdf(res, row) {
     doc.addPage();
   heading("Declaração e consentimento");
   doc.text(form.template.consent, { lineGap: 2, paragraphGap: 5 });
+  if (form.template.imageNotice) doc.text(form.template.imageNotice);
+  if (form.signatures?.client?.remote)
+    field("Assinatura remota", formattedDateTime.format(new Date(form.signatures.client.signed_at)));
   field("Aceite", form.template.acknowledgment);
   doc.text(form.template.privacy, { lineGap: 2, paragraphGap: 5 });
   heading("Autorizações de imagem");
@@ -407,23 +468,25 @@ export function writeTattooAnamnesisPdf(res, row) {
     ["Responsável legal", form.guardian?.name, form.guardian_signature],
     ["Profissional", form.professional.name, form.professional_signature],
   ]) {
-  if (!strokes) continue;
-  if (doc.y > 520) doc.addPage();
-  heading("Assinatura • " + title);
-  if (strokes === form.guardian_signature) field("Responsável presente", [form.guardian.relationship,form.guardian.cpf || form.guardian.rg].join(" • "));
-  const x = doc.x;
-  const y = doc.y + 4;
-  doc.rect(x, y, 264, 100).lineWidth(0.6).strokeColor("#d8c3a5").stroke();
-  doc.lineWidth(1.25).strokeColor("#1c1c1c").lineCap("round").lineJoin("round");
-  for (const stroke of strokes) {
-    const [[startX, startY], ...points] = stroke;
-    doc.moveTo(x + startX * 0.264, y + startY * 0.1);
-    for (const [pointX, pointY] of points) doc.lineTo(x + pointX * 0.264, y + pointY * 0.1);
-    doc.stroke();
-  }
-  doc.y = y + 112;
-  field(title, name);
-  field("Data e horário", formattedDateTime.format(new Date(form.signed_at)));
+    if (!strokes) continue;
+    if (doc.y > 520) doc.addPage();
+    heading("Assinatura • " + title);
+    if (strokes === form.guardian_signature)
+      field("Responsável presente", [form.guardian.relationship, form.guardian.cpf || form.guardian.rg].join(" • "));
+    const x = doc.x;
+    const y = doc.y + 4;
+    doc.rect(x, y, 264, 100).lineWidth(0.6).strokeColor("#d8c3a5").stroke();
+    doc.lineWidth(1.25).strokeColor("#1c1c1c").lineCap("round").lineJoin("round");
+    for (const stroke of strokes) {
+      const [[startX, startY], ...points] = stroke;
+      doc.moveTo(x + startX * 0.264, y + startY * 0.1);
+      for (const [pointX, pointY] of points) doc.lineTo(x + pointX * 0.264, y + pointY * 0.1);
+      doc.stroke();
+    }
+    doc.y = y + 112;
+    field(title, name);
+    const timestamp = title === "Cliente" ? form.signatures?.client?.signed_at : null;
+    field("Data e horário", formattedDateTime.format(new Date(timestamp || form.signed_at)));
   }
   const { start, count } = doc.bufferedPageRange();
   for (let index = start; index < start + count; index++) {
@@ -440,4 +503,93 @@ export function writeTattooAnamnesisPdf(res, row) {
     doc.page.margins.bottom = bottomMargin;
   }
   doc.end();
+}
+
+const digest = (token) => createHash("sha256").update(token).digest("hex");
+
+export async function returnTattooForm(db, req, professional) {
+  return db.transaction(async (tx) => {
+    const client = await authorizedClient(tx, professional.id, req.params.clientId, true);
+    const row = await findVersion(tx, professional.id, client.id, req.params.id, true);
+    if (row.signed_at || !row.remote_submission || req.body?.revision !== row.revision)
+      throw new FinancialRuleError("Atualize a ficha antes de solicitar correção.", 409);
+    await tx.run("INSERT INTO tattoo_anamnesis_returns(version_id,revision,submission) VALUES (?,?,?)", [
+      row.id,
+      row.revision,
+      row.remote_submission,
+    ]);
+    await tx.run(
+      "UPDATE tattoo_anamnesis_versions SET remote_submission=NULL, revision=revision+1,updated_at=now() WHERE id=?",
+      [row.id],
+    );
+    await audit(tx, req, row.id, "anamnesis_return");
+  });
+}
+
+export async function issueTattooLink(db, req, professional, appointment) {
+  const draft = await newTattooAnamnesis(db, req, professional, appointment.client_id, appointment);
+  const token = randomBytes(32).toString("hex");
+  return db.transaction(async (tx) => {
+    const link = await tx.get(
+      `UPDATE tattoo_anamnesis_versions
+      SET share_hash=?,share_expires_at=now()+interval '24 hours'
+      WHERE id=? AND revision=? AND signed_at IS NULL AND remote_submission IS NULL RETURNING share_expires_at`,
+      [digest(token), draft.id, draft.revision],
+    );
+    if (!link) throw new FinancialRuleError("Confira a ficha recebida antes de gerar outro link.", 409);
+    await audit(tx, req, draft.id, "anamnesis_share");
+    return { token, tenant: req.tenant.slug, expires_at: link.share_expires_at };
+  });
+}
+
+export async function remoteTattooForm(db, req) {
+  const { token, submission } = req.body || {};
+  const invalid = () => new FinancialRuleError("Link inválido, expirado ou já utilizado.", 404);
+  if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) throw invalid();
+  return db.transaction(async (tx) => {
+    const row = await tx.get(
+      `SELECT v.id,v.draft,p.name,c.cpf,c.tax_id,c.birth_date
+      FROM tattoo_anamnesis_versions v
+      JOIN professionals p ON p.id=v.professional_id AND p.active=1 AND p.professional_category='tattoo'
+      JOIN clients c ON c.id=v.client_id AND c.deleted_at IS NULL AND c.anonymized_at IS NULL
+      JOIN tattoo_clients tc ON tc.client_id=c.id AND tc.professional_id=p.id
+      JOIN appointments a ON a.id=v.appointment_id AND a.professional_id=p.id AND a.client_id=c.id
+      WHERE v.share_hash=? AND v.share_expires_at>now() AND v.signed_at IS NULL
+        AND v.remote_submission IS NULL AND a.status IN ('confirmado','em_atendimento','chegou','pendente')
+      FOR UPDATE OF v`,
+      [digest(token)],
+    );
+    if (!row) throw invalid();
+    // Não entregar dados cadastrais, respostas anteriores ou notas internas ao portador do link.
+    const { date, region, value } = row.draft.procedure || {};
+    if (!submission)
+      return {
+        template: tattooAnamnesisTemplate,
+        establishment: req.tenant.name,
+        professional: row.name,
+        draft: normalizeTattooAnamnesis({ procedure: { date, region, value } }),
+      };
+    if (submission.template_version !== tattooAnamnesisTemplate.version)
+      throw new FinancialRuleError("Reabra o link para consultar o modelo atualizado.", 409);
+    // O responsável pelo menor confirma presença e assina no estúdio.
+    const form = normalizeTattooAnamnesis(
+      { ...submission, guardian: { ...submission.guardian, present: true } },
+      { signing: true },
+    );
+    if (form.guardian) form.guardian.present = false;
+    const registered = parseTaxId(row.cpf || row.tax_id);
+    if (
+      (registered.ok && registered.value !== form.personal.cpf) ||
+      (row.birth_date && String(row.birth_date).slice(0, 10) !== form.personal.birth_date)
+    )
+      throw new FinancialRuleError("Os dados não conferem com o cadastro. Procure o estúdio.", 409);
+    const signature = validateTattooSignature(submission.signature);
+    await tx.run(
+      `UPDATE tattoo_anamnesis_versions SET remote_submission=?, share_hash=NULL,
+      share_expires_at=NULL, revision=revision+1,updated_at=now() WHERE id=?`,
+      [{ form, signature, signed_at: new Date().toISOString(), template_version: submission.template_version }, row.id],
+    );
+    await audit(tx, req, row.id, "anamnesis_remote_submit");
+    return { received: true };
+  });
 }

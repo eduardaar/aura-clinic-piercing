@@ -8,7 +8,7 @@
 4. Passe ao tatuador o código da clínica e o e-mail cadastrado. Compartilhe a senha inicial em um canal privado. No primeiro login, ele pode trocar a senha em **Configurações → Sua conta**.
 5. Em **Tatuagem → Agenda → Mais opções → Horários de trabalho**, configure os dias e o intervalo de trabalho. Na aba **Clientes**, busque pelo telefone antes de vincular ou cadastrar. Depois abra **Agenda → Nova sessão** ou crie a sessão na ficha do cliente.
 
-A administradora também encontra **Tatuagem** no menu e pode selecionar um profissional para acompanhar suas sessões e recebimentos.
+A administradora também encontra **Tatuagem** no menu e pode selecionar um profissional para acompanhar sessões, abrir fichas, emitir links, conferir assinaturas e consultar recebimentos. A conta Tatuador continua restrita ao profissional vinculado.
 
 ## Fluxo entregue
 
@@ -18,7 +18,17 @@ A administradora também encontra **Tatuagem** no menu e pode selecionar um prof
 - O telefone permite reaproveitar um cadastro da clínica. O tatuador vê o histórico das próprias sessões, pagamentos e observações. As observações são separadas por profissional.
 - O sinal recebido abate o saldo da sessão. Ao concluir, informe o tempo de execução e marque o montante efetivamente recebido. O saldo em aberto gera um recebível da clínica, que pode ser baixado parcialmente pela área de Tatuagem. Cancelamentos com sinal registram a retenção ou o reembolso já realizado pela clínica.
 - Abra **Anamnese do Cliente** na sessão. Confira nome, CPF, nascimento, dados clínicos e consentimento. O sistema calcula a idade. O cliente e o profissional assinam na tela. Para menores de 18 anos, informe também nome, CPF ou RG e vínculo do responsável, confirme sua presença e colha a assinatura dele. O documento assinado fica disponível no histórico.
-- Registre o início do atendimento. Para concluir, confira a ficha assinada e confirme o indicador químico. Depois de 24 horas do horário previsto, sessões iniciadas e abertas bloqueiam novos agendamentos do profissional até a regularização.
+- Registre o início do atendimento. Para concluir a sessão de tatuagem, confira a ficha assinada. O indicador químico só é obrigatório para perfuração. Depois de 24 horas do horário previsto, uma sessão iniciada e aberta bloqueia novos agendamentos daquele profissional até a regularização. O administrador pode agendar mediante justificativa registrada na auditoria. A pendência continua em aberto.
+
+## Anamnese no estúdio ou por link
+
+1. Em **Painel → Hoje**, abra a ficha da sessão. Também é possível usar **Agenda → sessão → Anamnese do Cliente**. Para finalizar o atendimento, use a ficha vinculada àquela sessão.
+2. Em **Preenchimento no estúdio**, confira a identificação, a origem do contato, as 18 perguntas clínicas, outros problemas de saúde, o procedimento e o termo. Um “Sim” aciona um aviso de revisão. Detalhe outros problemas quando aplicável. Registre separadamente a opção de uso de imagem. Colete as assinaturas com toque ou mouse.
+3. Para preenchimento remoto, use **Copiar link** na sessão ou a opção de compartilhamento dentro da ficha. Envie o link ao cliente em conversa privada. Ele expira em 24 horas e perde a validade ao ser usado, reemitido ou quando o rascunho é salvo. A página pública não mostra documentos pessoais, respostas anteriores nem notas internas.
+4. Após o envio do cliente, abra **Ficha de anamnese → Continuar**. Confira as respostas e colete a assinatura do profissional. Para menores, confirme também a presença do responsável e colha a assinatura dele no estúdio. Para corrigir uma resposta enviada, devolva a ficha para novo preenchimento e gere outro link. O banco guarda o envio devolvido.
+5. Consulte a versão assinada em **Ficha de anamnese** ou no histórico em **Clientes**. Use **Visualizar PDF → Abrir PDF para impressão**. Uma nova avaliação cria outra versão.
+
+A [migration 0061](../backend/src/db/migrations/tenant/0061_tattoo_remote.sql) acrescenta os campos de compartilhamento e a tabela de devoluções. As versões assinadas permanecem com o termo e as perguntas gravados na assinatura. Ao retomar rascunhos do modelo anterior, o sistema reúne os relatos positivos de medicamentos e condições adicionais no detalhamento de outros problemas e solicita um novo aceite.
 
 ## Implementação e verificação
 

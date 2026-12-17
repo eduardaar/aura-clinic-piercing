@@ -64,7 +64,7 @@ import {
 import { variantCatalogLabel } from "../features/shared/helpers";
 import { CatalogNativePlugins } from "../features/catalog/CatalogNativePlugins";
 import { catalogUrl, publicTenant, publicUrl, replaceCatalogState } from "../lib/publicRoutes";
-import { imageTransformStyle, normalizeImageTransform } from "../components/common/ImageEditor";
+import { bannerImageStyle, normalizeImageTransform } from "../components/common/ImageEditor";
 import { catalogFontStack } from "../features/catalog/catalogTypography";
 import { CatalogBoutiqueHome } from "../features/catalog/BoutiqueStorefront";
 import { boutiqueConfig, boutiqueStyle } from "../features/catalog/boutiqueConfig";
@@ -188,6 +188,7 @@ export function PublicCatalog() {
   const { data: publicData } = usePublicFetch("/catalog");
   const data = previewData || publicData;
   const initialQuery = new URLSearchParams(window.location.search);
+  const [promotion, setPromotion] = useState(initialQuery.get("promotion") || "");
   const [activeCategory, setActiveCategory] = useState(initialQuery.get("category") || "Todos");
   const [search, setSearch] = useState(initialQuery.get("q") || "");
   const debouncedSearch = useDebouncedValue(search);
@@ -236,6 +237,7 @@ export function PublicCatalog() {
   useEffect(() => {
     if (previewMode) return;
     replaceCatalogState({
+      promotion,
       category: activeCategory !== "Todos" ? activeCategory : "",
       q: debouncedSearch.trim(),
       material: filters.material,
@@ -251,7 +253,12 @@ export function PublicCatalog() {
       secao: selectedCampaignSlug ? campaignSection : "",
       sort: sort !== "recentes" ? sort : ""
     });
-  }, [activeCategory, debouncedSearch, filters, sort, previewMode, campaignSection, selectedCampaignSlug]);
+  }, [activeCategory, promotion, debouncedSearch, filters, sort, previewMode, campaignSection, selectedCampaignSlug]);
+
+  useEffect(() => {
+    if (promotion && data && !selectedProductId && !selectedCampaignSlug)
+      productsRef.current?.scrollIntoView?.({ block: "start" });
+  }, [promotion, data, selectedProductId, selectedCampaignSlug]);
 
   // Coleção fora do ar: pergunta à API só o estado (encerrada ou indisponível)
   // para mostrar uma página adequada em vez de um erro.
@@ -295,7 +302,14 @@ export function PublicCatalog() {
   if (data.error) return <ApiError message={data.error} />;
 
   const safeData = asObject(data);
-  const theme = asObject(safeData.theme);
+  const configuredTheme = asObject(safeData.theme);
+  // O pedido por WhatsApp independe do checkout no site.
+  /** @type {Record<string, any>} */
+  const theme = {
+    ...configuredTheme,
+    show_buy_button: Number(configuredTheme.show_whatsapp_button) === 1 && hasSalesPhone(safeData.whatsapp_phone)
+      ? 1 : configuredTheme.show_buy_button
+  };
   const settings = safeData;
   const layoutSections = asArray(safeData.catalogSections);
   const layoutRows = catalogLayoutRows(layoutSections);
@@ -349,6 +363,7 @@ export function PublicCatalog() {
   const selectedCategoryIds = selectedCommercialCategory ? categoryDescendantIds(commercialCategories, selectedCommercialCategory.id) : null;
   const filteredItems = publishedItems.filter((item) => {
     const variants = asArray(item.variants);
+    if (promotion && ![item, ...variants].some(row=>asArray(row.promotion_ids).map(String).includes(promotion))) return false;
     const haystack = removeAccents(`${item.name} ${item.description} ${item.category} ${item.subcategory} ${item.material} ${item.color} ${item.stone} ${item.size} ${item.thickness} ${item.sku} ${variants.map((variant) => Object.values(variant).join(" ")).join(" ")}`.toLowerCase());
     const activeCategoryConfig = categories.find((category) => (category.value || category.name) === activeCategory);
     // Categoria comercial: a escolhida e todas as subcategorias. Um nome antigo
@@ -374,8 +389,9 @@ export function PublicCatalog() {
     thicknesses: catalogFieldValues(publishedItems, "thickness"),
     threads: catalogFieldValues(publishedItems, "thread_type")
   };
-  const activeFilterCount = countActiveCatalogFilters(filters, { category: activeCategory, search: debouncedSearch });
+  const activeFilterCount = Number(Boolean(promotion)) + countActiveCatalogFilters(filters, { category: activeCategory, search: debouncedSearch });
   const clearCatalogFilters = () => {
+    setPromotion("");
     setFilters({ material: "", color: "", stone: "", size: "", topSize: "", availability: "", thickness: "", thread: "", priceMin: "", priceMax: "" });
     setSearch("");
     setActiveCategory("Todos");
@@ -443,7 +459,7 @@ export function PublicCatalog() {
         ? sum + Number(row.qty || 0) : sum, 0);
       const maximum = Number(item.quantity ?? increment) - otherColors;
       if (maximum < 1) return current;
-      if (existing) return current.map((orderItem) => orderItem.order_key === orderKey ? { ...orderItem, qty: Math.min(maximum, Number(orderItem.qty || 1) + increment) } : orderItem);
+      if (existing) return current.map((orderItem) => orderItem.order_key === orderKey ? { ...orderItem, photo_url:item.photo_url || item.image_url || orderItem.photo_url, sale_value:item.sale_value, quantity:item.quantity, qty: Math.min(maximum, Number(orderItem.qty || 1) + increment) } : orderItem);
       return [...current, { ...item, order_key: orderKey, qty: Math.min(maximum, increment) }];
     });
   }
@@ -535,6 +551,8 @@ export function PublicCatalog() {
       <CatalogProductDetail
         item={selectedProduct}
         drawerContent={drawerContent}
+        onOpenCart={()=>setDrawer("order")}
+        cartCount={safeOrderItems.reduce((sum,item)=>sum+Number(item.qty||0),0)}
         data={data}
         theme={theme}
         settings={settings}
@@ -547,6 +565,7 @@ export function PublicCatalog() {
         onAddToOrder={(variant) => {
           addToOrder(variant ? {
             ...selectedProduct,
+            photo_url: variant.cart_photo || variant.photo_url || selectedProduct.photo_url || selectedProduct.image_url,
             selected_variant_id: variant.id,
             selected_variant_name: variantCatalogLabel(variant),
             selected_stone: variant.stone_color || "",
@@ -1450,7 +1469,7 @@ function PublicCatalogBanner({ banner, banners, activeIndex, layout, style, clas
     "16/5"
   );
   const imageStyle = {
-    ...imageTransformStyle(transform),
+    ...bannerImageStyle(banner,transform),
     transformOrigin: `${transform.focalPointX}% ${transform.focalPointY}%`
   };
   const go = (direction) => onChange((activeIndex + direction + banners.length) % banners.length);
@@ -1781,8 +1800,8 @@ function CatalogProductCard({ item, favorite, onToggleFavorite, onAddToOrder, th
   );
 }
 
-/** @param {{ item?: Record<string, any>, data?: Record<string, any>, theme?: Record<string, any>, settings?: Record<string, any>, catalogStyle?: Record<string, any>, favorite?: boolean, onToggleFavorite?: (item: any) => any, onAddToOrder?: (item: any) => any, onScheduleWithJewelry?: (item: any) => any, drawerContent?: React.ReactNode }} props */
-function CatalogProductDetail({ item, data, theme = {}, settings = {}, catalogStyle = {}, favorite, onToggleFavorite, onAddToOrder, onScheduleWithJewelry, drawerContent }) {
+/** @param {{ item?: Record<string, any>, data?: Record<string, any>, theme?: Record<string, any>, settings?: Record<string, any>, catalogStyle?: Record<string, any>, favorite?: boolean, onToggleFavorite?: (item: any) => any, onAddToOrder?: (item: any) => any, onScheduleWithJewelry?: (item: any) => any, onOpenCart?:()=>void,cartCount?:number, drawerContent?: React.ReactNode }} props */
+function CatalogProductDetail({ item, data, theme = {}, settings = {}, catalogStyle = {}, favorite, onToggleFavorite, onAddToOrder, onScheduleWithJewelry, drawerContent, onOpenCart, cartCount }) {
   const config = theme.theme === "boutique" ? boutiqueConfig(settings.boutique_config) : null;
   const show = (key) => !config || config[key];
   const brand = theme.brand_name || settings.company_display_name || data.brand_name || "o estúdio";
@@ -1864,6 +1883,7 @@ function CatalogProductDetail({ item, data, theme = {}, settings = {}, catalogSt
           </a>}
           <div className="catalog-top-actions">
             <a className="secondary-button" href={catalogUrl()}>Voltar ao catálogo</a>
+            {Boolean(Number(theme.show_buy_button ?? 1)) && <button type="button" aria-label="Carrinho" className="catalog-icon-action primary-cart" onClick={onOpenCart}><ShoppingCart size={18}/><span>{cartCount}</span></button>}
             {Boolean(Number(theme.show_favorites ?? 1)) && (
               <button className="catalog-icon-action" onClick={onToggleFavorite} aria-label={favorite ? "Remover dos favoritos" : "Favoritar"}><Heart size={18} /></button>
             )}
@@ -1940,7 +1960,7 @@ function CatalogProductDetail({ item, data, theme = {}, settings = {}, catalogSt
                 <button className="primary-button" type="button" onClick={() => onScheduleWithJewelry({ ...selectedVariant, selected_color: selectedColor })}>{config?.detail_schedule_label ?? "Quero Agendar Com Essa Joia"}</button>
               )}
               {available && Boolean(Number(theme.show_buy_button ?? 1)) && (
-                <button className="secondary-button" type="button" onClick={() => onAddToOrder({ ...selectedVariant, selected_color: selectedColor, requested_qty: quantity })}>Adicionar {quantity} ao carrinho</button>
+                <button className="secondary-button" type="button" onClick={() => onAddToOrder({ ...selectedVariant, cart_photo:activeImage, selected_color: selectedColor, requested_qty: quantity })}>Adicionar {quantity} ao carrinho</button>
               )}
               {!available && settings.whatsapp_phone && (
                 <a className="primary-button" href={whatsappCatalogUrl(`Olá! Gostaria de saber se existe previsão de reposição ou possibilidade de encomenda desta joia.\n\nProduto: ${productName}\nVariação: ${variantCatalogLabel(selectedVariant)}\nPedraria: ${selectedVariant.stone_color || "—"}\nMaterial: ${selectedVariant.material || item.material || "nao informado"}\nCor: ${selectedColor || selectedVariant.color || item.color || "nao informada"}\nTamanho: ${variantCatalogLabel(selectedVariant)}\nLink: ${selectedProductLink}\n\nPodem me informar prazo e valor?`, settings.whatsapp_phone)} target="_blank" rel="noreferrer">Consultar disponibilidade pelo WhatsApp</a>
@@ -2016,25 +2036,35 @@ async function requestPublicPrice(path, body, headers = {}) {
   return quote;
 }
 
+function hasSalesPhone(phone) {
+  return /^(?:55)?\d{10,11}$/.test(String(phone || "").replace(/\D/g,""));
+}
+
 function CatalogDrawer({ type, favorites, orderItems, orderTotal, whatsappPhone, onClose, onRemoveFavorite, onRemoveOrder, onUpdateOrderNotes, onUpdateOrderQuantity, onClearOrder }) {
   const isFavorites = type === "favorites";
   const [couponCode, setCouponCode] = useState("");
-  const [couponQuote, setCouponQuote] = useState(null);
-  const [couponError, setCouponError] = useState("");
+  const [appliedCoupon, setAppliedCoupon] = useState("");
+  const [price, setPrice] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const rows = asArray(orderItems);
+  const invalidQuantities = !validOrderQuantities(rows);
+  const quoteItems = JSON.stringify({ items: catalogQuoteItems(rows), coupon_code: appliedCoupon || undefined });
+  const current = price?.key === quoteItems ? price : null;
+  const couponQuote = current?.quote;
+  const safeOrderItems = rows.map((row,index)=>({
+    ...row, sale_value:couponQuote?.unit_prices?.[index] ?? row.sale_value
+  }));
+  const items = isFavorites ? asArray(favorites) : safeOrderItems;
   const safeFavorites = asArray(favorites);
-  const safeOrderItems = asArray(orderItems);
-  const items = isFavorites ? safeFavorites : safeOrderItems;
-  const invalidQuantities = !validOrderQuantities(safeOrderItems);
-  const quoteItems = JSON.stringify({ items: catalogQuoteItems(safeOrderItems) });
   useEffect(() => {
-    setCouponQuote(null);
-    if (isFavorites || !safeOrderItems.length || invalidQuantities) return;
+    if (isFavorites || !rows.length || invalidQuantities) return;
     let active = true;
     requestPublicPrice("/catalog/price-quote", quoteItems)
-      .then((quote) => { if (active) setCouponQuote(quote); })
-      .catch(() => {});
+      .then(quote => { if (active) setPrice({key:quoteItems,quote}); })
+      .catch(error => { if (active) setPrice({key:quoteItems,error:error.message}); });
     return () => { active = false; };
-  }, [isFavorites, safeOrderItems.length, quoteItems, invalidQuantities]);
+  }, [isFavorites, rows.length, quoteItems, invalidQuantities, attempt]);
+  const validPhone=hasSalesPhone(whatsappPhone);
   const favoriteMessage = safeFavorites.length
     ? `Olá! Quero ajuda com estas joias favoritas: ${safeFavorites.map((item) => item.name).join(", ")}.`
     : "Olá! Quero ajuda para escolher minhas joias favoritas no catálogo.";
@@ -2058,21 +2088,14 @@ function CatalogDrawer({ type, favorites, orderItems, orderTotal, whatsappPhone,
     "Gostaria de confirmar a disponibilidade e as condições de pagamento."
   ].filter(Boolean).join("\n\n");
 
-  async function applyCoupon() {
-    if (invalidQuantities) return setCouponError("Informe quantidades inteiras, maiores que zero e dentro do estoque disponível.");
-    setCouponError("");
-    setCouponQuote(null);
-    try {
-      setCouponQuote(await requestPublicPrice("/catalog/price-quote", JSON.stringify({
-        ...JSON.parse(quoteItems), coupon_code: couponCode.trim().toUpperCase(),
-      })));
-    } catch (error) {
-      setCouponError(error.message);
-    }
+  function applyCoupon() {
+    setPrice(null);
+    setAppliedCoupon(couponCode.trim().toUpperCase());
+    setAttempt(value=>value+1);
   }
 
   return (
-    <div className="catalog-drawer-backdrop" role="presentation" onClick={onClose}>
+    <div className={isFavorites?"catalog-drawer-backdrop":"catalog-drawer-backdrop catalog-cart"} role="presentation" onClick={onClose}>
       <aside className="catalog-drawer" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}>
         <header>
           <div>
@@ -2085,14 +2108,19 @@ function CatalogDrawer({ type, favorites, orderItems, orderTotal, whatsappPhone,
           {items.length ? (
             items.map((item) => (
             <article key={item.order_key || item.id}>
-              <img src={catalogImageUrl(item.photo_url)} alt={item.name} />
+              <img src={catalogImageUrl(item.photo_url || item.image_url || item.images?.[0]?.image_url || parseGalleryUrls(item.gallery_urls)[0])} alt={item.name} onError={useNeutralImageFallback} />
               <div>
                 <strong>{elegantProductName(item.name)}</strong>
                 <span>{[item.material, item.selected_color || item.color, item.selected_stone, item.selected_variant_name || item.size].map(elegantProductName).filter(Boolean).join(" · ")}</span>
-                <small>{isFavorites ? currency.format(item.sale_value || 0) : `${catalogOrderQuantityIsValid(item) ? `${item.qty ?? 1}x` : "Quantidade inválida"} · ${currency.format(item.sale_value || 0)}`}</small>
-                {!isFavorites && (
-                    <label>Quantidade<input type="number" min="1" max={Math.max(1, Number(item.quantity || 1))} value={item.qty ?? 1} onChange={(event) => onUpdateOrderQuantity(item.order_key || item.id, event.target.value)} /></label>
-                  )}
+                {isFavorites ? <small>{currency.format(item.sale_value || 0)}</small> : <>
+                  <span>Valor unitário {currency.format(item.sale_value)}</span>
+                  <div className="cart-quantity">
+                    <button type="button" aria-label={"Diminuir quantidade de "+item.name} disabled={Number(item.qty)<=1} onClick={()=>onUpdateOrderQuantity(item.order_key || item.id,Number(item.qty)-1)}>−</button>
+                    <input type="number" aria-label="Quantidade" min="1" max={Math.max(1, Number(item.quantity || 1))} value={item.qty ?? 1} onChange={(event) => onUpdateOrderQuantity(item.order_key || item.id, event.target.value)} />
+                    <button type="button" aria-label={"Aumentar quantidade de "+item.name} disabled={!validOrderQuantities(safeOrderItems.map(row=>row===item?{...row,qty:Number(row.qty)+1}:row))} onClick={()=>onUpdateOrderQuantity(item.order_key || item.id,Number(item.qty)+1)}>+</button>
+                  </div>
+                  {catalogOrderQuantityIsValid(item) && <strong>Subtotal {currency.format(item.qty*item.sale_value)}</strong>}
+                </>}
                 {!isFavorites && (
                     <textarea value={item.customer_notes || ""} onChange={(event) => onUpdateOrderNotes(item.order_key || item.id, event.target.value)} placeholder="Observações de cor, tamanho ou envio" />
                   )}
@@ -2109,26 +2137,23 @@ function CatalogDrawer({ type, favorites, orderItems, orderTotal, whatsappPhone,
               <input value={couponCode} onChange={(event) => setCouponCode(event.target.value)} onBlur={() => setCouponCode((current) => current.trim().toUpperCase())} placeholder="Cupom de desconto" />
               <button type="button" className="secondary-button" onClick={applyCoupon} disabled={!couponCode.trim() || !safeOrderItems.length || invalidQuantities}>Aplicar</button>
             </div>
-            {couponError && <span className="form-error">{couponError}</span>}
+            {appliedCoupon && <button type="button" onClick={()=>{setCouponCode("");setAppliedCoupon("");}}>Remover cupom {appliedCoupon}</button>}
+            {current?.error && <span className="form-error">{current.error} <button type="button" onClick={applyCoupon}>Conferir novamente</button></span>}
             {couponQuote?.promotion_discount > 0 && (
               <span className="form-success">Promoções: −{currency.format(couponQuote.promotion_discount)}</span>
             )}
             {couponQuote?.coupon_discount > 0 && (
               <span className="form-success">Cupom aplicado: −{currency.format(couponQuote.coupon_discount)}</span>
             )}
-            <div><span>Total aproximado</span><strong>{currency.format(finalTotal)}</strong></div>
+            <div aria-live="polite"><span>Total do pedido</span><strong>{currency.format(finalTotal)}</strong></div>
             {invalidQuantities && (
               <p className="form-error" role="alert">Informe quantidades inteiras, maiores que zero e dentro do estoque disponível.</p>
             )}
-            {invalidQuantities ? (
-              <>
-              <button className="secondary-button" type="button" disabled>Finalizar no site</button>
-              <button className="primary-button whatsapp-checkout" type="button" disabled>Finalizar pedido</button>
-            </>
+            {invalidQuantities || (safeOrderItems.length>0 && !couponQuote) ? (
+              <button className="primary-button whatsapp-checkout" type="button" disabled>{!invalidQuantities && !current?"Conferindo valores…":"Finalizar pedido"}</button>
             ) : (
               <>
-              <a className="secondary-button" href={publicUrl("/comprar")}>Finalizar no site</a>
-              {whatsappPhone && safeOrderItems.length ? <a className="primary-button whatsapp-checkout" href={whatsappCatalogUrl(message, whatsappPhone)} target="_blank" rel="noreferrer"><MessageCircle size={17} /> Finalizar pedido</a> : <span>{whatsappPhone ? "Carrinho vazio" : "WhatsApp da clínica não configurado"}</span>}
+              {validPhone && safeOrderItems.length ? <a className="primary-button whatsapp-checkout" href={whatsappCatalogUrl(message, whatsappPhone)} target="_blank" rel="noreferrer"><MessageCircle size={17} /> Finalizar pedido</a> : <span>{validPhone ? "Carrinho vazio" : "WhatsApp da clínica não configurado"}</span>}
             </>
             )}
             {safeOrderItems.length > 0 && (
@@ -3018,7 +3043,13 @@ function safeCatalogLink(url = "", fallback = "#catalog-products") {
 
 function tenantAwareContentUrl(url = "") {
   const value = String(url).trim();
-  if (value.startsWith("/catalogo")) return catalogUrl(value.split("?")[0]);
+  if (value.startsWith("/catalogo")) {
+    const [path,query]=value.split("?");
+    const params = new URLSearchParams(query);
+    const category = params.get("category");
+    const promotion = params.get("promotion");
+    return category || promotion ? publicUrl(path, { category, promotion }) : catalogUrl(path);
+  }
   if (value.startsWith("/agendar") || value.startsWith("/comprar")) return publicUrl(value.split("?")[0]);
   return value;
 }

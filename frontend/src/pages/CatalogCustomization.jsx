@@ -10,7 +10,7 @@ import { JEWELRY_CATEGORY_OPTIONS } from "../lib/defaultForms";
 import { catalogContentSections, defaultContentSection } from "../features/catalog/catalogUtils";
 import { CatalogPluginEditor } from "../features/catalog/CatalogPluginEditor";
 import { CatalogBoutiqueEditor } from "../features/catalog/CatalogBoutiqueEditor";
-import { defaultBoutiqueConfig } from "../features/catalog/boutiqueConfig";
+import { boutiqueConfig, defaultBoutiqueConfig } from "../features/catalog/boutiqueConfig";
 import { DEFAULT_IMAGE_TRANSFORM, ImageEditor, imageTransformStyle, normalizeImageTransform } from "../components/common/ImageEditor";
 import { SmartCombobox } from "../components/common/SmartCombobox";
 import { publicLinkForTenant } from "../lib/publicRoutes";
@@ -145,6 +145,13 @@ export function CatalogCustomization({ initialSection = "layout", onNavigate }) 
   const { data: historyData, refresh: refreshHistory } = useFetch("/catalog-customization/history");
   const [form, setFormState] = useState(defaultCatalogCustomization());
   const [activeSection, setActiveSection] = useState(initialSection);
+  const publicCatalog = useFetch(activeSection==="banners" ? "/catalog" : null);
+  const config=boutiqueConfig(form.settings.boutique_config);
+  const boutique=form.theme.theme==="boutique";
+  const split=config.hero_layout.startsWith("split");
+  const stacked=config.hero_mobile_layout==="stack";
+  const desktop=boutique ? [Math.round(config.content_width*(split ? 0.52 : 1))*2,config.hero_height_desktop*2] : [1600,500];
+  const mobile=boutique ? [stacked?780:624,stacked?560:config.hero_height_mobile*2] : [960,1200];
   const [previewDevice, setPreviewDevice] = useState("desktop");
   const [previewOpen, setPreviewOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
@@ -320,6 +327,7 @@ export function CatalogCustomization({ initialSection = "layout", onNavigate }) 
           </div>
           <div className="catalog-header-actions">
             <Button variant="secondary" disabled={!localHistory.undo} onClick={undo} title="Voltar à alteração anterior (Ctrl/Cmd + Z)"><Undo2 size={16} /> Voltar alteração</Button>
+            <Button variant="secondary" aria-pressed={activeSection==="banners"} onClick={()=>setActiveSection(activeSection==="banners"?"layout":"banners")}>Banners</Button>
             <Button variant="secondary" onClick={() => setAppearanceOpen(true)}>Aparência</Button>
             <DropdownMenu.Root>
               <DropdownMenu.Trigger asChild>
@@ -403,28 +411,36 @@ export function CatalogCustomization({ initialSection = "layout", onNavigate }) 
                       <button type="button" onClick={() => setForm({ ...form, banners: moveListItem(form.banners, index, 1) })}>Descer</button>
                     </span>
                   </div>
+                  <p className="field-hint">JPG, PNG ou WebP até 6 MB. Mantenha textos e logotipos nos 70% centrais, longe das setas. Confira as duas prévias antes de publicar.</p>
+                  <BannerGuide device="Computador" size={desktop}/>
                   <ImageUploadField
                     label="Imagem do banner"
                     value={banner.image_url}
-                    aspectRatio="16/5"
+                    aspectRatio={desktop.join("/")}
                     contextLabel="banner desktop"
                     transform={banner.image_transform}
                     onChange={(value, asset) => setForm(updateList(form, "banners", index, { image_url: value, alt_text: banner.alt_text || asset?.alt_text || "" }))}
-                    onTransformChange={(image_transform, original_image_url) => setForm(updateList(form, "banners", index, { image_transform, original_image_url }))}
+                    onTransformChange={(image_transform, original_image_url) => setForm(current=>updateList(current, "banners", index, { image_transform, original_image_url, banner_fit:image_transform.fitMode==="contain"?"contain":"cover" }))}
                   />
-                  <ImageUploadField label="Imagem mobile opcional" value={banner.mobile_image_url} aspectRatio="4/5" contextLabel="banner mobile" onChange={(value) => setForm(updateList(form, "banners", index, { mobile_image_url: value }))} />
+                  <BannerGuide device="Celular" size={mobile}/>
+                  <ImageUploadField label="Imagem mobile opcional" value={banner.mobile_image_url} aspectRatio={mobile.join("/")} contextLabel="banner mobile"
+                    transform={banner.mobile_image_transform}
+                    onTransformChange={mobile_image_transform=>setForm(current=>updateList(current,"banners",index,{mobile_image_transform}))}
+                    onChange={(value) => setForm(updateList(form, "banners", index, { mobile_image_url: value }))} />
                   <div className="form-grid">
                     <Input label="Título" value={banner.title} onChange={(value) => setForm(updateList(form, "banners", index, { title: value }))} />
                     <Input label="Subtítulo" value={banner.subtitle} onChange={(value) => setForm(updateList(form, "banners", index, { subtitle: value }))} />
                   <Input label="Texto alternativo" value={banner.alt_text} onChange={(value) => setForm(updateList(form, "banners", index, { alt_text: value }))} />
                   <Input label="Texto do botão" value={banner.button_text} onChange={(value) => setForm(updateList(form, "banners", index, { button_text: value }))} />
+                  <BannerDestination banner={banner} catalog={publicCatalog.data} phone={form.settings.whatsapp_phone}
+                    onSelect={button_link=>setForm(updateList(form,"banners",index,{button_link,button_text:banner.button_text || "Ver destaque"}))}/>
                   <Input label="Link do botão" value={banner.button_link} onChange={(value) => setForm(updateList(form, "banners", index, { button_link: value }))} />
-                  <Input type="number" label="Altura do banner (px)" value={banner.banner_height} onChange={(value) => setForm(updateList(form, "banners", index, { banner_height: value }))} />
-                  <Input type="number" label="Largura máxima (px)" value={banner.banner_width} onChange={(value) => setForm(updateList(form, "banners", index, { banner_width: value }))} />
-                  <Select label="Enquadramento" value={banner.banner_fit || "cover"} onChange={(value) => setForm(updateList(form, "banners", index, { banner_fit: value }))}>
+
+                  {!boutique && <Input type="number" label="Largura máxima (px)" value={banner.banner_width} onChange={(value) => setForm(updateList(form, "banners", index, { banner_width: value }))} />}
+                  <Select label="Enquadramento" value={banner.image_transform?.fitMode==="contain"?"contain":"cover"} onChange={(value) => setForm(updateList(form, "banners", index, { banner_fit: value, image_transform:{...banner.image_transform,fitMode:value,zoom:1} }))}>
                     <option value="cover">Cobrir área</option>
                     <option value="contain">Mostrar inteira</option>
-                    <option value="fill">Preencher</option>
+
                   </Select>
                   <Input type="number" label="Ordem" value={banner.sort_order} onChange={(value) => setForm(updateList(form, "banners", index, { sort_order: value }))} />
                   <Toggle label="Banner ativo" checked={banner.is_active} onChange={(value) => setForm(updateList(form, "banners", index, { is_active: value }))} />
@@ -1727,7 +1743,7 @@ function normalizeCatalogCustomization(data) {
   return {
     settings,
     theme: { ...defaults.theme, ...asObject(safeData.theme) },
-    banners: (asArray(safeData.banners).length ? asArray(safeData.banners) : [defaultCatalogBanner(1)]).map((banner, index) => ({
+    banners: (Array.isArray(safeData.banners) ? safeData.banners : [defaultCatalogBanner(1)]).map((banner, index) => ({
       ...defaultCatalogBanner(index + 1),
       ...normalizeBooleanRecord(banner),
       image_transform: normalizeImageTransform(safeJsonObject(banner.image_transform), "16/5")
@@ -1799,6 +1815,36 @@ function normalizeSortOrder(list, mode = "asc") {
   const sorted = [...asArray(list)].sort((a, b) => Number(a.sort_order || 0) - Number(b.sort_order || 0));
   const arranged = mode === "desc" ? sorted.reverse() : sorted;
   return arranged.map((entry, index) => ({ ...entry, sort_order: index + 1 }));
+}
+
+function BannerGuide({device,size}){
+  const [width,height]=size;
+  return <small>{device} · {width} × {height} px · proporção {(width/height).toFixed(2).replace(".",",")} para 1 · {width>=height?"horizontal":"vertical"}</small>;
+}
+
+function BannerDestination({banner,catalog,phone,onSelect}){
+  const categories=asArray(catalog?.catalogCategories);
+  const digits=String(phone || "").replace(/\D/g,"");
+  const promotionIds = new Set(asArray(catalog?.items).flatMap(item =>
+    [item, ...asArray(item.variants)].flatMap(row => asArray(row.promotion_ids).map(String))
+  ));
+  const targets=[
+    ...((categories.length ? categories : asArray(catalog?.categories)).map(row=>["Categoria · "+(row.name || row),"/catalogo?category="+encodeURIComponent(row.slug || row)])),
+    ...asArray(catalog?.items).map(row=>["Produto · "+row.name,"/catalogo/produto/"+row.id]),
+    ...Array.from(promotionIds, id => {
+      const offer = asArray(catalog?.promotions).find(row => String(row.id) === id);
+      return ["Promoção · " + (offer?.name || "#" + id), "/catalogo?promotion=" + id];
+    }),
+    ...asArray(catalog?.campaigns).map(row=>["Campanha · "+row.title,"/catalogo/colecao/"+row.slug]),
+    ...(digits ? [["WhatsApp","https://wa.me/"+(digits.length<=11?"55":"")+digits]]:[])
+  ];
+  return <div>
+    <Select label="Destino do banner" value={targets.some(([,url])=>url===banner.button_link)?banner.button_link:""} onChange={onSelect}>
+      <option value="">Link personalizado</option>
+      {targets.map(([name,url])=><option key={url} value={url}>{name}</option>)}
+    </Select>
+    <small>Produtos, categorias, promoções e campanhas publicados. Configure o WhatsApp em Contato e políticas.</small>
+  </div>;
 }
 
 function defaultCatalogBanner(order) {

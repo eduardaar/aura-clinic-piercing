@@ -209,6 +209,7 @@ function normalizeBanner(banner, index) {
   next.original_image_url = String(next.original_image_url || next.image_url || "");
   next.alt_text = String(next.alt_text || next.title || "Banner");
   next.image_transform = validateImageTransform(next.image_transform);
+  if (next.mobile_image_transform) next.mobile_image_transform=validateImageTransform(next.mobile_image_transform);
   next.button_text = String(next.button_text || "");
   next.button_link = String(next.button_link || "");
   next.banner_width = Number(next.banner_width || 0);

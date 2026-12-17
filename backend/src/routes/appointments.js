@@ -1,4 +1,4 @@
-import { assertCanSchedule,pendingReviews,reviewIndicator } from "../services/completionReview.js";
+import { assertCanSchedule,auditScheduleOverride,pendingReviews,reviewIndicator } from "../services/completionReview.js";
 import { WHATSAPP_PENDING } from "../services/publicBookingAccess.js";
 import { appointmentEndTime, appointmentInterval, hasAppointmentOverlap, lockSharedSchedule, occupiesSchedule } from "../services/scheduleOccupancy.js";
 import { CompositionError, validateCompositionAppointmentItems } from "../services/jewelryComposition.js";
@@ -381,7 +381,7 @@ router.post("/api/appointments", withFeature("agenda", async (req, res, db) => {
   const professional = await db.get("SELECT professional_category FROM professionals WHERE id = ?", [body.professional_id]);
   if (professional?.professional_category === "tattoo") return res.status(409).json({ error: "Agende sessões de tatuagem pela área Tatuagem." });
   try {
-    await assertCanSchedule(db,body.professional_id,req.user);
+    await assertCanSchedule(db,body.professional_id,req);
   }catch(error){
     if(financialError(res,error)) return;
     throw error;
@@ -451,7 +451,7 @@ router.post("/api/appointments", withFeature("agenda", async (req, res, db) => {
     const shared = await lockSharedSchedule(tx);
     await tx.get("SELECT id FROM professionals WHERE id=? FOR UPDATE", [body.professional_id]);
     if (body.status==="atendido") throw new FinancialRuleError("Finalize pelo atendimento.",409);
-    await assertCanSchedule(tx,body.professional_id,req.user);
+    const override = await assertCanSchedule(tx,body.professional_id,req);
     if (await hasAppointmentOverlap(tx, { ...body, id:null, end_time: endTime, duration_minutes: duration, service_rules_snapshot: serviceRulesSnapshot }, { shared }))
       throw new FinancialRuleError(shared ? "Este horário já está ocupado por outro atendimento. Selecione um horário disponível." : "O horário conflita com outro atendimento ou com seu intervalo obrigatório.", 409);
     const result = await tx.run(
@@ -460,6 +460,7 @@ router.post("/api/appointments", withFeature("agenda", async (req, res, db) => {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
       [client.id, body.professional_id, serviceId || firstItem.service_id || null, jewelryId, variantId, body.procedure || firstItem.procedure_name || service?.name || "Atendimento", body.description, body.piercing_region || firstItem.region || "Atendimento", body.appointment_date, body.appointment_time, endTime, totalValue, operationTotals.serviceSubtotal, operationTotals.productSubtotal, operationTotals.grossTotal, operationTotals.discountTotal, coupon.couponId, coupon.couponCode, jsonParam(coupon.couponSnapshot), depositValue, remainingValue, body.deposit_payment_method, body.remaining_payment_method, depositStatus, depositReceived ? body.deposit_paid_at || localTimestamp() : null, body.financial_notes || "", body.status || "pendente", body.notes, photoUrl, duration, JSON.stringify(serviceRulesSnapshot), JSON.stringify(operationalRequirementsSnapshot), manualDiscountCents / 100, manualDiscountReason, hasManualDiscount ? req.user?.id || null : null, hasManualDiscount ? new Date() : null]
     );
+    await auditScheduleOverride(tx, req, result.returnedId, override);
     await replaceAppointmentItems(tx, result.returnedId, items);
     if (depositValue > 0) {
       await tx.run(
@@ -834,7 +835,6 @@ router.patch("/api/appointments/:id", withFeature("agenda", async (req, res, db)
       const locked = baseline.appointment;
       if(locked.status!==appointment.status) throw new FinancialRuleError("Atualize o atendimento antes de alterar.",409);
       if(req.body.status==="atendido" && !occupiesSchedule(locked.status)) throw new FinancialRuleError("Atendimento inativo.",409);
-      if(req.body.status==="atendido") await reviewIndicator(tx,req,locked);
       const started = locked.status === "em_atendimento" || (locked.started_at && ["chegou", "confirmado", "pendente"].includes(locked.status));
       if (started && req.body.status && !["atendido", "em_atendimento", "cancelado", "nao_compareceu"].includes(req.body.status))
         throw new FinancialRuleError("Não é possível voltar à espera depois de iniciar o atendimento.", 409);
@@ -863,7 +863,10 @@ router.patch("/api/appointments/:id", withFeature("agenda", async (req, res, db)
       );
       if (scheduleChanged || professionalChanged || confirmingWhatsapp || changedOccupancy) {
         const professional = await tx.get("SELECT active FROM professionals WHERE id=? FOR UPDATE", [target.professional_id]);
-        if(professionalChanged || !occupiesSchedule(locked.status)) await assertCanSchedule(tx,target.professional_id,req.user);
+        if (occupiesSchedule(values.status ?? locked.status) && (professionalChanged || !occupiesSchedule(locked.status))) {
+          const override = await assertCanSchedule(tx, target.professional_id, req);
+          await auditScheduleOverride(tx, req, locked.id, override);
+        }
         if (confirmingWhatsapp && !professional?.active)
           throw new FinancialRuleError("O profissional deste horário está indisponível.", 409);
         if ((!shared || occupiesSchedule(values.status ?? locked.status)) &&
@@ -956,6 +959,7 @@ router.patch("/api/appointments/:id", withFeature("agenda", async (req, res, db)
       if (discountChanged) await recordManualDiscountChange(tx, req, locked, recalculated.appointment);
 
       if (req.body.status === "atendido") {
+        await reviewIndicator(tx,req,{ ...recalculated.appointment, status: locked.status });
         await assertCompletionServiceRules(tx, req.params.id);
         await deductJewelryStock(tx, req.params.id, req.user?.id || null);
         await consumeAppointmentRecipe(tx, req.params.id, userId, req.body.material_consumption);

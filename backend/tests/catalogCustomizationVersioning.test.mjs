@@ -295,3 +295,43 @@ test("biblioteca de mídia do catálogo exige sessão, registra asset e atualiza
   assert.equal(invalidAlt.status, 422, JSON.stringify(invalidAlt.json));
   assert.equal(invalidAlt.json.code, "catalog_media_alt_text_invalid");
 });
+
+test("banners com upload, ordem, versão móvel, ativação, exclusão e isolamento", async () => {
+  const other = await createTenant("qa-banner-other");
+  try {
+    const upload = new FormData();
+    const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==","base64");
+    upload.append("file",new Blob([png],{type:"image/png"}),"banner.png");
+    const media=await api("/catalog-media",{method:"POST",body:upload});
+    assert.equal(media.status,201,JSON.stringify(media.json));
+    const image=media.json.item.url;
+    const base="/catalog-customization";
+    const publicBanners=async(tenant=context.slug)=>(await req("/catalog",{tenant})).json.banners;
+    const publish=async banners=>{
+      const current=await api(base);
+      const draft=await api(base,{method:"PATCH",body:{expected_draft_version:current.json.version.draft,banners}});
+      assert.equal(draft.status,200,JSON.stringify(draft.json));
+      assert.equal(draft.json.banners.length,banners.length);
+      const published=await api(base+"/publish",{method:"POST",body:{expected_draft_version:draft.json.version.draft}});
+      assert.equal(published.status,200,JSON.stringify(published.json));
+    };
+    const a={title:"A",image_url:image,mobile_image_transform:{fitMode:"contain",focalPointY:34},mobile_image_url:"https://cdn.example.test/mobile.webp",button_link:"/catalogo?category=labret",sort_order:2,is_active:true};
+    const b={...a,title:"B",sort_order:1};
+    assert.equal((await req(base,{method:"PATCH",tenant:context.slug,body:{banners:[a]}})).status,401);
+    assert.equal((await req(base,{method:"PATCH",tenant:other.slug,token:context.token,body:{banners:[a]}})).status,403);
+    await publish([a,b]);
+    const rows=await publicBanners();
+    assert.deepEqual(rows.map(row=>row.title),["B","A"]);
+    assert.equal(rows[1].image_url,image);
+    assert.equal(rows[1].mobile_image_url,a.mobile_image_url);
+    assert.equal(rows[1].mobile_image_transform.focalPointY,34);
+    assert.equal(rows[1].button_link,a.button_link);
+    assert.ok(!(await publicBanners(other.slug)).some(row=>row.image_url===image));
+    await publish([{...a,title:"Alterado"},{...b,is_active:false}]);
+    assert.deepEqual((await publicBanners()).map(row=>row.title),["Alterado"]);
+    await publish([]);
+    assert.deepEqual(await publicBanners(),[]);
+  } finally {
+    await deleteTenant(context.platformToken,other.tenant.id,other.slug);
+  }
+});

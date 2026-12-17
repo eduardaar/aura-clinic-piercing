@@ -178,6 +178,7 @@ export function ClientDialog({ client, request, onClose, onSaved }) {
 }
 
 export function SessionDialog({
+  overrideRequired=false,
   appointments=[],
   item,
   defaults,
@@ -193,7 +194,7 @@ export function SessionDialog({
   const [form, setForm] = useState({
     client_id: String(defaults.client_id || ""),
     project_id: "",
-    project_name: "",
+    project_name: "", schedule_override_reason: "",
     procedure: item?.procedure || "Tatuagem",
     description: item?.description || "",
     piercing_region: item?.piercing_region || "",
@@ -224,6 +225,7 @@ export function SessionDialog({
     >
       {!item && (
         <>
+          {overrideRequired && <Input label="Pendência vencida · Motivo da liberação administrativa" required value={form.schedule_override_reason} onChange={value=>set("schedule_override_reason",value)} />}
           <Input label="Buscar cliente vinculado" onChange={onSearch} />
           <Select
             label="Cliente"
@@ -357,7 +359,6 @@ export function SessionActionDialog({ type, item, request, onClose, onSaved }) {
   const [form, setForm] = useState({
     amount: type === "payments" ? item.remaining_value : "",
     method: "Pix",
-    indicator:"",indicator_confirmed:false,
     executed_minutes: item.duration_minutes,
     resolution: Number(item.deposit_value) > 0 && item.deposit_status === "pago" ? "retain_deposit" : "no_payment",
     refund_method: "Pix",
@@ -405,10 +406,6 @@ export function SessionActionDialog({ type, item, request, onClose, onSaved }) {
       ) : (
         <>
           <p className="field-hint">Saldo da sessão {currency.format(item.remaining_value)}</p>
-          {type==="complete" && <>
-            <Input label="Identificação do indicador químico" required value={form.indicator} onChange={v=>set("indicator",v)}/>
-            <Checkbox checked={form.indicator_confirmed} onChange={v=>set("indicator_confirmed",v)} label="Revisei e confirmo o indicador químico aprovado."/>
-          </>}
           {type === "complete" && (
             <Input
               label="Tempo de execução (horas)"

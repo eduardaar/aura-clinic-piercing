@@ -205,7 +205,7 @@ router.get("/api/catalog", withFeature("basic_catalog", async (req, res, db) => 
   res.json({
     ...customization.settings,
     theme: customization.theme,
-    banners: customization.banners,
+    banners: customization.banners.filter(row=>Number(row.is_active)===1).sort((a,b)=>a.sort_order-b.sort_order),
     featuredCategories: customization.featuredCategories,
     featuredProducts: customization.featuredProducts,
     promotions: customization.promotions,

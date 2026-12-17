@@ -1,5 +1,7 @@
 # Estado atual do projeto
 
+> **Revisão local de 17/12/2026.** A anamnese de tatuagem aceita preenchimento presencial ou remoto com conferência. A finalização exige indicador somente para perfuração. A exceção administrativa ao bloqueio individual exige justificativa. O catálogo oferece gestão de banners e carrinho para WhatsApp. A publicação depende da migration 0061 após a 0060. Consulte a [revisão das jornadas e evidências](./REVISAO-JORNADAS-2026-12-17.md).
+
 > **Alterações locais de 16/12/2026.** A agenda compartilha a ocupação da clínica e controla finalizações. A anamnese de tatuagem exige assinaturas e valida o responsável por menores. Ver [relatório da entrega](./RELATORIO-AGENDA-CATALOGO-2026-12-16.md) e [Tatuagem](./TATUADOR.md). A publicação depende da migration 0060.
 
 > **Catálogo configurável de 03/11/2026 (seção 24):** Boutique com editor por

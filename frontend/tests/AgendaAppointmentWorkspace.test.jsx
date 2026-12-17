@@ -82,13 +82,13 @@ function lastSummary() {
   return mocks.summaries.at(-1);
 }
 
-function renderQuick(appointment = baseAppointment) {
+function renderQuick(appointment = baseAppointment, available = services) {
   const onSaved = vi.fn();
   render(
     <AppointmentQuickModal
       appointment={appointment}
       options={{ serviceItems: [] }}
-      services={services}
+      services={available}
       procedures={[]}
       features={["basic_catalog", "basic_finance"]}
       onClose={() => {}}
@@ -113,15 +113,15 @@ describe("Detalhes do Agendamento — área de trabalho", () => {
   it("profissional abre retorno passado, preenche a ficha e finaliza preservando a data agendada", async () => {
     mocks.session = { user: { id: 2, role: "piercer" } };
     const user = userEvent.setup();
-    const { onSaved } = renderQuick({ ...baseAppointment, appointment_date: "2020-01-10", procedure: "Retorno", service_rules_snapshot: [{ minimum_advance_minutes: 60 }] });
+    const { onSaved } = renderQuick({ ...baseAppointment, appointment_date: "2020-01-10", procedure: "Retorno", service_rules_snapshot: [{ minimum_advance_minutes: 60 }] }, services.map(item=>({...item,category:"Retorno"})));
     await user.type(screen.getByLabelText("Observações clínicas (opcional)"), "Cicatrização adequada.");
-    await user.click(screen.getByTestId("chemical-panel"));
-    await user.click(screen.getByRole("checkbox", { name: /Revisei e confirmo/ }));
+    expect(screen.queryByRole("checkbox",{name:/Revisei e confirmo/})).toBeNull();
     await user.click(screen.getByRole("button", { name: "Revisar e finalizar" }));
     await waitFor(() => expect(callsTo((path) => path === "/appointments/10/complete")).toHaveLength(1));
     expect(patchBodies()[0].appointment_date).toBe("2020-01-10");
     expect(patchBodies()[0].appointment_time.slice(0, 5)).toBe("10:00");
     const [, options] = callsTo((path) => path === "/appointments/10/complete")[0];
+    expect(JSON.parse(options.body).indicator_confirmed).toBe(false);
     expect(JSON.parse(options.body).clinical_notes).toBe("Cicatrização adequada.");
     expect(onSaved).toHaveBeenCalled();
   });
@@ -490,11 +490,12 @@ describe("Lista de profissionais — coluna Comissão", () => {
 describe("Novo Agendamento — área de trabalho", () => {
   const seed = { full_name: "Ana", whatsapp: "11999990000", professional_id: "7", appointment_date: "2026-10-01", appointment_time: "14:00", service_id: 1 };
 
-  function renderCreate(serviceItems = []) {
+  function renderCreate(serviceItems = [], reviews = []) {
     const onSaved = vi.fn();
     render(
       <AppointmentCreateModal
         seed={seed}
+        reviews={reviews}
         options={{ serviceItems, professionals: [{ id: 7, name: "Bia" }] }}
         clients={[]}
         services={services}
@@ -527,6 +528,29 @@ describe("Novo Agendamento — área de trabalho", () => {
     await user.click(screen.getByRole("button", { name: "Continuar" }));
     expect(await screen.findByText("Informe o WhatsApp.")).toBeInTheDocument();
     expect(screen.queryByText("Procedimentos e joias")).not.toBeInTheDocument();
+  });
+
+  it("exige motivo da administradora somente para o profissional com pendência vencida", async () => {
+    const user = userEvent.setup();
+    const { onSaved } = renderCreate([], [{ professional_id: 7, overdue: true }]);
+    await user.click(screen.getByRole("button", { name: "Continuar" }));
+    const reason = screen.getByLabelText(/Motivo da liberação administrativa/);
+    expect(reason).toBeRequired();
+    await user.type(reason, "Encaixe autorizado");
+    await user.type(screen.getByLabelText("Região"), "Hélix");
+    await user.click(screen.getByRole("button", { name: "Salvar agendamento" }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(postBodies()[0].schedule_override_reason).toBe("Encaixe autorizado");
+  });
+
+  it("ignora pendência dentro do prazo e atrasos de outros profissionais", async () => {
+    const user = userEvent.setup();
+    renderCreate([], [{ professional_id: 7, overdue: false }, { professional_id: 9, overdue: true }]);
+    await user.click(screen.getByRole("button", { name: "Continuar" }));
+    expect(screen.queryByLabelText(/Motivo da liberação administrativa/)).toBeNull();
+    await user.type(screen.getByLabelText("Região"), "Hélix");
+    await user.click(screen.getByRole("button", { name: "Salvar agendamento" }));
+    expect(postBodies()[0]).not.toHaveProperty("schedule_override_reason");
   });
 
   it("envia desconto manual e sinal registrado quando há permissão", async () => {

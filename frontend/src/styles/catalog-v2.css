@@ -522,3 +522,23 @@
   font-size: 0.7em;
   opacity: 0.72;
 }
+
+.catalog-cart .catalog-drawer {height:100dvh;max-width:100%;overflow:auto;grid-template-rows:auto minmax(175px,1fr) auto;color:var(--catalog-text,#24211d)}
+.catalog-cart .catalog-drawer-list article {grid-template-columns:clamp(62px,20vw,86px) minmax(0,1fr);align-items:start}
+.catalog-cart .catalog-drawer-list article>div {grid-area:1/2/3/3;overflow-wrap:anywhere;gap:.45rem}
+.catalog-cart .catalog-drawer-list article>button {grid-area:2/1;padding:8px 0;font-size:.8rem}
+.catalog-cart .catalog-drawer-list img {width:100%;height:auto;aspect-ratio:1;object-fit:contain}
+.catalog-cart .catalog-drawer-list .cart-quantity {grid-template-columns:40px minmax(40px,62px) 40px;gap:3px}
+.catalog-cart .cart-quantity button,.catalog-cart .cart-quantity input {min-width:0;height:40px;background:#f7f3ef;border-radius:8px;text-align:center;color:#332b22;border:1px solid #e3d9ce;font-size:16px;padding:0}
+.catalog-cart .cart-quantity button:disabled {opacity:.4}
+.catalog-cart .catalog-drawer-list textarea {min-width:0;width:100%}
+.catalog-cart .catalog-drawer footer .catalog-coupon-field {display:grid;grid-template-columns:minmax(0,1fr) auto}
+
+@media(max-width:767px){
+  .catalog-page img[style*="--banner-fit"] {
+    object-fit:var(--banner-fit)!important;
+    object-position:var(--banner-position)!important;
+    transform:var(--banner-transform)!important;
+    transform-origin:var(--banner-position)!important;
+  }
+}

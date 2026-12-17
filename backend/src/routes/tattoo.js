@@ -1,5 +1,5 @@
-import { assertCanSchedule,pendingReviews,reviewIndicator } from "../services/completionReview.js";
-import { insertIndicator } from "../services/chemicalIndicators.js";
+import { assertCanSchedule,pendingReviews,auditScheduleOverride } from "../services/completionReview.js";
+
 import { Router } from "express";
 import { withDb } from "../middleware/withDb.js";
 import { cancelAppointmentWithResolution } from "../services/appointmentCancellations.js";
@@ -25,6 +25,7 @@ import {
   validTime,
 } from "../services/tattoo.js";
 import {
+  issueTattooLink, remoteTattooForm, returnTattooForm,
   listTattooAnamneses,
   newTattooAnamnesis,
   readTattooAnamnesis,
@@ -37,7 +38,10 @@ import { localDate, localMonth, localTimestamp } from "../services/utils.js";
 const router = Router();
 const root = "/api/tattoo";
 const closed = new Set(["atendido", "cancelado", "nao_compareceu"]);
-const sessionColumns = `a.id, a.client_id, a.tattoo_project_id, a.procedure, a.description, a.piercing_region,
+const sessionColumns = `a.id,
+  (SELECT CASE WHEN v.signed_at IS NOT NULL THEN 'Assinada' WHEN v.remote_submission IS NOT NULL THEN 'Recebida' ELSE 'Rascunho' END
+    FROM tattoo_anamnesis_versions v WHERE v.appointment_id=a.id AND v.professional_id=a.professional_id
+    ORDER BY v.id DESC LIMIT 1) AS form_status, a.client_id, a.tattoo_project_id, a.procedure, a.description, a.piercing_region,
   (SELECT name FROM professionals WHERE id=a.professional_id) AS professional_name,(SELECT calendar_color FROM professionals WHERE id=a.professional_id) AS calendar_color, a.appointment_date, a.appointment_time, a.duration_minutes, a.tattoo_executed_minutes, a.end_time, a.total_value, a.deposit_value,
   a.deposit_status, a.remaining_value, a.notes, a.status, p.name AS project_name, c.full_name AS client_name`;
 const sessionFrom = `appointments a JOIN tattoo_projects p ON p.id = a.tattoo_project_id
@@ -79,9 +83,7 @@ function tattooRoute(handler) {
 function anamnesisRoute(handler) {
   return tattooRoute((req, res, db, professional) => {
     res.set("Cache-Control", "private, no-store");
-    if (req.user.role !== "tattoo") {
-      throw new FinancialRuleError("A ficha é restrita ao tatuador vinculado ao cliente.", 403);
-    }
+
     return handler(req, res, db, professional);
   });
 }
@@ -373,7 +375,7 @@ router.post(
         [professional.id, clientId],
       );
       if (!link) throw new FinancialRuleError("Selecione um cliente ativo vinculado ao profissional.", 404);
-      await assertCanSchedule(tx,professional.id,req.user);
+      const override = await assertCanSchedule(tx,professional.id,req);
       await checkTattooTime(tx, professional.id, input.date, input.time, input.endTime, { shared });
       let projectId = positiveId(body.project_id);
       if (body.project_id && !projectId) throw new FinancialRuleError("Projeto inválido.");
@@ -414,6 +416,7 @@ router.post(
           input.notes,
         ],
       );
+      await auditScheduleOverride(tx, req, appointment.id, override);
       if (deposit) await registerTattooDeposit(tx, appointment, deposit, paymentMethod(body.deposit_method), req);
       await auditSession(tx, req, appointment.id, "create", {
         project_id: projectId,
@@ -507,12 +510,9 @@ router.post(
         return null;
       if (!await tx.get("SELECT 1 FROM tattoo_anamnesis_versions WHERE appointment_id=? AND professional_id=? AND client_id=? AND signed_at IS NOT NULL AND snapshot->'professional_signature' IS NOT NULL",
         [appointment.id,professional.id,appointment.client_id])) throw new FinancialRuleError("Conclua a anamnese desta sessão com as assinaturas obrigatórias.",409);
-      if(!String(req.body.indicator || "").trim() || req.body.indicator_confirmed!==true)
-        throw new FinancialRuleError("Identifique e confirme o indicador químico.",409);
-      await insertIndicator(tx,{appointmentId:appointment.id,body:{identification:req.body.indicator,result:"aprovado"},req});
-      await reviewIndicator(tx,req,appointment);
+
       const execution = await finishTattooSession(tx, appointment, req.body || {}, req);
-      await auditSession(tx, req, appointment.id, "complete");
+      await auditSession(tx, req, appointment.id, "complete",{professional_id:professional.id});
       return { id: execution.id };
     });
     if (result) res.json(result);
@@ -569,6 +569,34 @@ router.post(
   }),
 );
 
+router.post("/api/public/tattoo-form", withDb(async (req,res,db)=>{
+  res.set("Cache-Control","private, no-store");
+  if (!(await requireFeature(req,res,"agenda"))) return;
+  try { res.json(await remoteTattooForm(db,req)); }
+  catch(error) {
+    if(error instanceof FinancialRuleError) return res.status(error.status).json({error:error.message});
+    throw error;
+  }
+}));
+
+router.post(root+"/sessions/:id/share", anamnesisRoute(async(req,res,db,professional)=>{
+  const appointment = await tattooAppointment(db,req.params.id,professional.id);
+  checkOpen(appointment);
+  res.status(201).json(await issueTattooLink(db,req,professional,appointment));
+}));
+
+router.get(root+"/anamneses", anamnesisRoute(async(req,res,db,professional)=>{
+  const offset = Math.min(positiveId(req.query.offset)||0,1000000);
+  const items = await db.all(`SELECT v.id,v.version, c.id AS client_id,c.full_name,v.appointment_id,v.signed_at,
+      v.remote_submission IS NOT NULL AS received,v.updated_at
+    FROM tattoo_anamnesis_versions v JOIN clients original ON original.id=v.client_id
+    JOIN clients c ON c.id=COALESCE(original.merged_into_client_id,original.id)
+    JOIN tattoo_clients tc ON tc.client_id=c.id AND tc.professional_id=v.professional_id
+    WHERE v.professional_id=? AND c.deleted_at IS NULL AND c.anonymized_at IS NULL AND c.full_name ILIKE ?
+    ORDER BY v.updated_at DESC,v.id DESC LIMIT 51 OFFSET ?`,[professional.id,"%"+String(req.query.q||"").trim()+"%",offset]);
+  res.json({items:items.slice(0,50),more:items.length>50});
+}));
+
 const anamnesisPath = `${root}/clients/:clientId/anamneses`;
 
 router.get(anamnesisPath, anamnesisRoute(async (req, res, db, professional) => {
@@ -588,6 +616,11 @@ router.post(anamnesisPath, anamnesisRoute(async (req, res, db, professional) => 
 router.get(`${anamnesisPath}/:id`, anamnesisRoute(async (req, res, db, professional) => {
   const item = await readTattooAnamnesis(db, req, professional.id, req.params.clientId, req.params.id);
   res.json({ item });
+}));
+
+router.post(anamnesisPath+"/:id/return", anamnesisRoute(async(req,res,db,professional)=>{
+  await returnTattooForm(db,req,professional);
+  res.json({ok:true});
 }));
 
 router.patch(`${anamnesisPath}/:id`, anamnesisRoute(async (req, res, db, professional) => {

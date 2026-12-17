@@ -1,5 +1,7 @@
+import { createPortal } from "react-dom";
+import { publicLinkForTenant } from "../../lib/publicRoutes";
 import { useState } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Calendar, Plus, Bell, FileText, Copy } from "lucide-react";
 import { CrudHeader, Modal } from "../../components/common/Crud";
 import { Button, Input, Select, StatusBadge, Tabs } from "../../components/common/Ui";
 import { apiFetch, useApiInvalidate, useFetch } from "../../lib/api";
@@ -16,7 +18,8 @@ const statusNames = {
   atendido: "Concluída",
   cancelado: "Cancelada",
   nao_compareceu: "Não compareceu",
-  confirmado: "Agendada", em_atendimento:"Aguardando finalização",
+  confirmado: "Agendada",
+  em_atendimento: "Aguardando finalização",
 };
 
 function todayKey() {
@@ -41,7 +44,10 @@ function SharedAppointment({ item, showDate = false }) {
   return (
     <>
       <strong>{item.professional_name} · Espaço ocupado</strong>
-      <small>{showDate && `${formatDate(item.appointment_date)} · `}{item.appointment_time.slice(0, 5)}–{item.end_time.slice(0, 5)}</small>
+      <small>
+        {showDate && `${formatDate(item.appointment_date)} · `}
+        {item.appointment_time.slice(0, 5)}–{item.end_time.slice(0, 5)}
+      </small>
     </>
   );
 }
@@ -53,14 +59,21 @@ function SessionList({ items, onSelect, empty = "Nenhuma sessão neste período.
       {items.map((item) => (
         <li key={item.id}>
           {item.shared ? (
-            <span className="tattoo-shared-appointment"><SharedAppointment item={item} showDate /></span>
+            <span className="tattoo-shared-appointment">
+              <SharedAppointment item={item} showDate />
+            </span>
           ) : (
             <>
               <Button variant="ghost" onClick={() => onSelect(item)}>
                 <strong>{item.client_name}</strong> · {item.project_name}
-                <small>{formatDate(item.appointment_date)} às {item.appointment_time}</small>
+                <small>
+                  {formatDate(item.appointment_date)} às {item.appointment_time}
+                </small>
               </Button>
-              <StatusBadge status={statusNames[item.status] || item.status} />
+              <span>
+                <StatusBadge status={statusNames[item.status] || item.status} />
+                {item.form_status && <small>Ficha · {item.form_status}</small>}
+              </span>
             </>
           )}
         </li>
@@ -93,36 +106,44 @@ export function TattooWorkspace({ user }) {
   const administrator = user?.role === "admin";
   const professionals = useFetch(administrator ? "/professionals?limit=100&category=tattoo" : null);
   const options = (professionals.data?.items || []).filter((item) => item.professional_category === "tattoo");
-  const [professional, setProfessional] = useState(administrator?new URLSearchParams(location.search).get("professional_id")||"": "");
+  const [selection, setProfessional] = useState(
+    administrator ? new URLSearchParams(location.search).get("professional_id") || "" : "",
+  );
+  const professional = selection || String(options.find((item) => Number(item.active))?.id || "");
   return (
     <section className="stack tattoo-workspace">
-      <CrudHeader title="Tatuagem" />
-      {administrator && (
-        <div className="panel">
-          <ResultState query={professionals} />
-          <Select label="Tatuador" value={professional} onChange={setProfessional}>
-            <option value="">Selecione o profissional</option>
-            {options.map((item) => (
-              <option key={item.id} value={String(item.id)}>
-                {item.name}
-                {Number(item.active) ? "" : " (inativo)"}
-              </option>
-            ))}
-          </Select>
-          {!professionals.loading && !professionals.error && !options.length && (
-            <p className="field-hint">
-              Cadastre um tatuador em Agenda → Mais opções → Configurações da Agenda → Profissionais.
-            </p>
-          )}
+      <div className="tattoo-heading">
+        <div>
+          <span>Aura Studio</span>
+          <h1>Gestão de tatuagem</h1>
         </div>
-      )}
+        {administrator && (
+          <div className="panel">
+            <ResultState query={professionals} />
+            <Select label="Tatuador" value={professional} onChange={setProfessional}>
+              <option value="">Selecione o profissional</option>
+              {options.map((item) => (
+                <option key={item.id} value={String(item.id)}>
+                  {item.name}
+                  {Number(item.active) ? "" : " (inativo)"}
+                </option>
+              ))}
+            </Select>
+            {!professionals.loading && !professionals.error && !options.length && (
+              <p className="field-hint">
+                Cadastre um tatuador em Agenda → Mais opções → Configurações da Agenda → Profissionais.
+              </p>
+            )}
+          </div>
+        )}
+      </div>
       {(!administrator || professional) && <TattooPanels key={professional || user.id} professional={professional} />}
     </section>
   );
 }
 
 function TattooPanels({ professional }) {
-  const [tab, setTab] = useState(new URLSearchParams(location.search).has("pending")?"agenda":"inicio");
+  const [tab, setTab] = useState(new URLSearchParams(location.search).has("pending") ? "agenda" : "inicio");
   const [mode, setMode] = useState("diario");
   const [date, setDate] = useState(() => isoDay(todayKey()));
   const [dialog, setDialog] = useState(null);
@@ -155,14 +176,18 @@ function TattooPanels({ professional }) {
     return payload;
   }
 
-  const overview = useFetch(tab === "inicio" ? path("/overview") : null);
-  const period = buildCalendar([], mode, date);
-  const agenda = useFetch(
-    tab === "agenda" || tab==="inicio" || dialog?.type === "hours"
-      ? path("/agenda", { from: period.days[0].key, to: period.days.at(-1).key })
-      : null,
-    { refetchInterval: tab === "agenda" ? 30_000 : undefined },
+  const [formSearch, setFormSearch] = useState("");
+  const [formOffset, setFormOffset] = useState(0);
+  const [shareInfo, setShareInfo] = useState(null);
+  const archive = useFetch(
+    tab === "fichas" ? path("/anamneses", { q: formSearch, offset: String(formOffset) }) : null,
+    { refetchInterval: 30000 },
   );
+  const overview = useFetch(tab === "inicio" ? path("/overview") : null, { refetchInterval: 30000 });
+  const period = buildCalendar([], mode, date);
+  const agenda = useFetch(path("/agenda", { from: period.days[0].key, to: period.days.at(-1).key }), {
+    refetchInterval: 30_000,
+  });
   const clients = useFetch(tab === "clientes" && !clientId ? path("/clients", { q: clientSearch, after }) : null);
   const client = useFetch(tab === "clientes" && clientId ? path(`/clients/${clientId}`) : null);
   const sessionClients = useFetch(
@@ -177,16 +202,26 @@ function TattooPanels({ professional }) {
   const agendaItems = [
     ...(agenda.data?.items || []),
     ...(agenda.data?.shared_items || []).map((item) => ({ ...item, shared: true })),
-  ].sort((a, b) => a.appointment_date.localeCompare(b.appointment_date) ||
-    a.appointment_time.localeCompare(b.appointment_time));
+  ].sort(
+    (a, b) =>
+      a.appointment_date.localeCompare(b.appointment_date) || a.appointment_time.localeCompare(b.appointment_time),
+  );
   const nextCalendar = buildCalendar(agendaItems, mode, date);
 
   function refresh() {
-    invalidate("/tattoo/overview", "/tattoo/agenda", "/tattoo/clients", "/tattoo/finance", "/tattoo/sessions", "/appointments");
+    invalidate(
+      "/tattoo/anamneses",
+      "/tattoo/overview",
+      "/tattoo/agenda",
+      "/tattoo/clients",
+      "/tattoo/finance",
+      "/tattoo/sessions",
+      "/appointments",
+    );
   }
 
   function openSession(defaults = {}) {
-    if(agenda.data?.reviews?.some(row=>row.overdue)){
+    if (!professional && agenda.data?.reviews?.some((row) => row.overdue)) {
       setPanel("agenda");
       setError("Existem atendimentos anteriores pendentes de finalização.");
       return;
@@ -197,6 +232,7 @@ function TattooPanels({ professional }) {
   }
 
   function setPanel(next) {
+    setShareInfo(null);
     setTab(next);
     setSelected(null);
     setError("");
@@ -225,35 +261,103 @@ function TattooPanels({ professional }) {
     setSelected(item);
     setError("");
   };
-  const renderEvent = (item) => item.shared ? (
-    <div key={item.id} className="calendar-event tattoo-shared-appointment" onClick={(event) => event.stopPropagation()}>
-      <SharedAppointment item={item} />
-    </div>
-  ) : (
-    <button
-      type="button"
-      key={item.id}
-      className={`calendar-event ${statusClass[item.status] || ""}`}
-      onClick={(event) => {
-        event.stopPropagation();
-        selectSession(item);
-      }}
-    >
-      <strong>
-        {item.appointment_time} · {item.client_name}
-      </strong>
-      <span>{item.professional_name} · {item.project_name} · {item.procedure} · {item.end_time} · {item.duration_minutes/60} h {item.status==="atendido"?"· Finalizado":""}</span>
-    </button>
+  const renderEvent = (item) =>
+    item.shared ? (
+      <div
+        key={item.id}
+        className="calendar-event tattoo-shared-appointment"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <SharedAppointment item={item} />
+      </div>
+    ) : (
+      <button
+        type="button"
+        key={item.id}
+        className={`calendar-event ${statusClass[item.status] || ""}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          selectSession(item);
+        }}
+      >
+        <strong>
+          {item.appointment_time} · {item.client_name}
+        </strong>
+        <span>
+          {item.professional_name} · {item.project_name} · {item.procedure} · {item.end_time} ·{" "}
+          {item.duration_minutes / 60} h {item.status === "atendido" ? "· Finalizado" : ""}
+        </span>
+      </button>
+    );
+  const header = document.getElementById("tattoo-actions");
+  const actions = (
+    <>
+      <Button onClick={() => openSession()}>
+        <Plus size={17} /> Novo
+      </Button>
+      <button
+        type="button"
+        aria-label="Abrir agenda de tatuagem"
+        className="topbar-quick-action"
+        onClick={() => setPanel("agenda")}
+      >
+        <Calendar size={20} />
+      </button>
+      <button
+        type="button"
+        aria-label="Sessões pendentes"
+        className="topbar-quick-action topbar-notification-action"
+        onClick={() => {
+          setPanel("agenda");
+          setDialog({ type: "alerts" });
+        }}
+      >
+        <Bell size={20} />
+        <span>{agenda.data?.pending?.length || 0}</span>
+      </button>
+    </>
   );
+  async function shareSession(item) {
+    setBusy(true);
+    setError("");
+    try {
+      const data = await request("/sessions/" + item.id + "/share", "POST", {});
+      const url = publicLinkForTenant("/ficha-tatuagem", data.tenant) + "#" + data.token;
+      try {
+        await navigator.clipboard.writeText(url);
+        setShareInfo({ copied: true, url });
+      } catch {
+        setShareInfo({ copied: false, url });
+      }
+      refresh();
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
   const stats = overview.data?.stats;
   const clientProfile = client.data?.client;
 
   return (
     <Tabs value={tab} onValueChange={setPanel}>
+      {header ? createPortal(actions, header) : <div className="tattoo-inline">{actions}</div>}
+      {dialog?.type === "alerts" && (
+        <Modal open title="Sessões pendentes" onClose={() => setDialog(null)}>
+          <SessionList
+            items={agenda.data?.pending}
+            onSelect={(item) => {
+              setDialog(null);
+              selectSession(item);
+            }}
+          />
+        </Modal>
+      )}
       <Tabs.List aria-label="Área de tatuagem">
         <Tabs.Trigger value="inicio">Painel</Tabs.Trigger>
         <Tabs.Trigger value="agenda">Agenda</Tabs.Trigger>
         <Tabs.Trigger value="clientes">Clientes</Tabs.Trigger>
+        <Tabs.Trigger value="fichas">Ficha de anamnese</Tabs.Trigger>
         <Tabs.Trigger value="financeiro">Financeiro</Tabs.Trigger>
       </Tabs.List>
 
@@ -283,11 +387,42 @@ function TattooPanels({ professional }) {
                 <strong>{currency.format(stats.outstanding)}</strong>
               </div>
             </div>
+            <section className="panel tattoo-today">
+              <h2>Hoje</h2>
+              {!overview.data.today.length && <p>Nenhuma sessão para hoje.</p>}
+              {overview.data.today.map((item) => (
+                <article key={item.id}>
+                  <time>{item.appointment_time}</time>
+                  <div>
+                    <strong>{item.client_name}</strong>
+                    <small>
+                      {item.procedure} · {item.project_name}
+                    </small>
+                  </div>
+                  <Button variant="secondary" onClick={() => selectSession(item)}>
+                    {statusNames[item.status] || item.status} · Alterar
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    onClick={() => setDialog({ type: "anamnesis", clientId: item.client_id, appointmentId: item.id })}
+                  >
+                    <FileText size={16} /> {item.form_status || "Ficha pendente"}
+                  </Button>
+                  {!CLOSED.has(item.status) && !["Recebida", "Assinada"].includes(item.form_status) && (
+                    <Button variant="secondary" disabled={busy} onClick={() => shareSession(item)}>
+                      <Copy size={16} /> Copiar link
+                    </Button>
+                  )}
+                </article>
+              ))}
+              {shareInfo && (
+                <label>
+                  {shareInfo.copied ? "Link copiado" : "Copie o link"} · Uso único por 24 h
+                  <input readOnly value={shareInfo.url} onFocus={(event) => event.target.select()} />
+                </label>
+              )}
+            </section>
             <div className="tattoo-columns">
-              <section className="panel">
-                <h2>Hoje</h2>
-                <SessionList items={overview.data.today} onSelect={selectSession} />
-              </section>
               <section className="panel">
                 <h2>Próximas sessões</h2>
                 <SessionList items={overview.data.upcoming} onSelect={selectSession} />
@@ -349,7 +484,14 @@ function TattooPanels({ professional }) {
             </Select>
           </div>
           <ResultState query={agenda} />
-          {agenda.data?.pending?.map(row=><Button key={row.id} variant="secondary" onClick={()=>selectSession(row)}>{row.client_name} · {formatDate(row.appointment_date)} · {agenda.data.reviews.some(r=>r.id===row.id && r.overdue)?"Atrasado — ultrapassou 24 horas":"Aguardando finalização"}</Button>)}
+          {agenda.data?.pending?.map((row) => (
+            <Button key={row.id} variant="secondary" onClick={() => selectSession(row)}>
+              {row.client_name} · {formatDate(row.appointment_date)} ·{" "}
+              {agenda.data.reviews.some((r) => r.id === row.id && r.overdue)
+                ? "Atrasado — ultrapassou 24 horas"
+                : "Aguardando finalização"}
+            </Button>
+          ))}
           {agenda.data?.items &&
             (mode === "diario" ? (
               <DailyAgenda day={nextCalendar.days[0]} renderEvent={renderEvent} onEmptySlot={openSession} />
@@ -431,14 +573,15 @@ function TattooPanels({ professional }) {
                     .join(" · ")}
                 </p>
                 {clientProfile.notes && <p className="tattoo-notes">{clientProfile.notes}</p>}
-                {!professional && (
-                  <section className="stack">
-                    <h2>Anamnese</h2>
-                    <Button variant="secondary" onClick={() => setDialog({ type: "anamnesis", clientId: clientProfile.id })}>
-                      Consultar fichas
-                    </Button>
-                  </section>
-                )}
+                <section className="stack">
+                  <h2>Anamnese</h2>
+                  <Button
+                    variant="secondary"
+                    onClick={() => setDialog({ type: "anamnesis", clientId: clientProfile.id })}
+                  >
+                    Consultar fichas
+                  </Button>
+                </section>
                 <h2>Projetos e sessões</h2>
                 {client.data.projects.length ? (
                   client.data.projects.map((project) => (
@@ -504,6 +647,54 @@ function TattooPanels({ professional }) {
         )}
       </Tabs.Content>
 
+      <Tabs.Content value="fichas" className="panel stack">
+        <h2>Ficha de anamnese</h2>
+        <p>Para iniciar uma ficha vinculada ou enviar o link, escolha a sessão na agenda.</p>
+        <Button onClick={() => setPanel("agenda")}>Escolher sessão</Button>
+        <Input
+          label="Buscar ficha pelo nome do cliente"
+          value={formSearch}
+          onChange={(value) => {
+            setFormSearch(value);
+            setFormOffset(0);
+          }}
+        />
+        <ResultState query={archive} />
+        <ul className="tattoo-list">
+          {archive.data?.items?.map((row) => (
+            <li key={row.id}>
+              <div>
+                <strong>{row.full_name}</strong>
+                <small>
+                  {formatDate(String(row.updated_at).slice(0, 10))} · Versão {row.version} ·{" "}
+                  {row.appointment_id ? "Sessão #" + row.appointment_id : "Avulsa"}
+                </small>
+                <small>
+                  {row.signed_at ? "Assinada" : row.received ? "Recebida · aguardando assinatura" : "Rascunho"}
+                </small>
+              </div>
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  setDialog({
+                    type: "anamnesis",
+                    clientId: row.client_id,
+                    initialId: row.id,
+                    appointmentId: row.appointment_id,
+                  })
+                }
+              >
+                {row.signed_at ? "Visualizar e imprimir" : "Continuar"}
+              </Button>
+            </li>
+          ))}
+        </ul>
+        {archive.data?.items && !archive.data.items.length && <p>Nenhuma ficha encontrada.</p>}
+        <div className="tattoo-inline">
+          {formOffset > 0 && <Button onClick={() => setFormOffset(formOffset - 50)}>Anterior</Button>}
+          {archive.data?.more && <Button onClick={() => setFormOffset(formOffset + 50)}>Próxima</Button>}
+        </div>
+      </Tabs.Content>
       <Tabs.Content value="financeiro" className="stack">
         <section className="panel stack">
           <h2>Recebimentos e valores em aberto</h2>
@@ -578,7 +769,16 @@ function TattooPanels({ professional }) {
             <div className="tattoo-inline">
               {!CLOSED.has(selected.status) && (
                 <>
-                  {selected.status!=="em_atendimento" && <Button onClick={async()=>{await quickAction("/sessions/"+selected.id+"/start","POST");setSelected(null);}}>Iniciar sessão</Button>}
+                  {selected.status !== "em_atendimento" && (
+                    <Button
+                      onClick={async () => {
+                        await quickAction("/sessions/" + selected.id + "/start", "POST");
+                        setSelected(null);
+                      }}
+                    >
+                      Iniciar sessão
+                    </Button>
+                  )}
                   <Button onClick={() => setDialog({ type: "session", item: selected, defaults: {} })}>Editar</Button>
                   {!Number(selected.deposit_value) && Number(selected.remaining_value) > 0 && (
                     <Button variant="secondary" onClick={() => setDialog({ type: "deposit" })}>
@@ -596,10 +796,14 @@ function TattooPanels({ professional }) {
               {selected.status === "atendido" && Number(selected.remaining_value) > 0 && (
                 <Button onClick={() => setDialog({ type: "payments" })}>Registrar recebimento</Button>
               )}
-              {!professional && <Button variant="secondary" onClick={() =>
-                setDialog({ type: "anamnesis", clientId: selected.client_id, appointmentId: selected.id })}>
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  setDialog({ type: "anamnesis", clientId: selected.client_id, appointmentId: selected.id })
+                }
+              >
                 Anamnese do Cliente
-              </Button>}
+              </Button>
             </div>
           </div>
         </Modal>
@@ -618,7 +822,9 @@ function TattooPanels({ professional }) {
         />
       )}
       {dialog?.type === "session" && (
-        <SessionDialog appointments={agendaItems}
+        <SessionDialog
+          appointments={agendaItems}
+          overrideRequired={Boolean(professional && agenda.data?.reviews?.some((row) => row.overdue))}
           item={dialog.item}
           defaults={dialog.defaults}
           request={request}
@@ -652,9 +858,17 @@ function TattooPanels({ professional }) {
         />
       )}
       {dialog?.type === "anamnesis" && (
-        <TattooAnamnesis clientId={dialog.clientId} appointmentId={dialog.appointmentId}
-          request={request} getPdf={(resource) => apiFetch(path(resource))}
-          onClose={() => setDialog(null)} />
+        <TattooAnamnesis
+          initialId={dialog.initialId}
+          clientId={dialog.clientId}
+          appointmentId={dialog.appointmentId}
+          request={request}
+          getPdf={(resource) => apiFetch(path(resource))}
+          onClose={() => {
+            setDialog(null);
+            refresh();
+          }}
+        />
       )}
       {dialog?.type !== "anamnesis" && error && (
         <p className="form-error" role="alert">

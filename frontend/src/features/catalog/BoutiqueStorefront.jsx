@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, Clock, Gem, Heart, Instagram, MapPin, MessageCircle, Search, ShieldCheck, ShoppingCart, Star } from "lucide-react";
 import { Modal } from "../../components/common/Crud";
-import { imageTransformStyle, normalizeImageTransform } from "../../components/common/ImageEditor";
+import { bannerImageStyle, normalizeImageTransform } from "../../components/common/ImageEditor";
 import { CatalogCampaignBand, CatalogCategoryTree, campaignUrl } from "./CatalogCollections";
 import { CatalogNativePlugins } from "./CatalogNativePlugins";
 import { catalogCategoryTerms, cleanDisplayText } from "./catalogUtils";
@@ -60,7 +60,7 @@ function Hero({ config: c, settings, banners, activeBanner, activeBannerIndex, o
   const transform = normalizeImageTransform(parse(activeBanner.image_transform));
   return <section id={sectionId} data-layout={c.hero_layout} data-mobile-layout={c.hero_mobile_layout} className="boutique-hero" aria-label="Destaques do catálogo" aria-roledescription={banners.length > 1 ? "carrossel" : undefined}><div className="boutique-hero-inner">
     <div className="boutique-hero-copy">{c.hero_kicker && <span>{c.hero_kicker}</span>}{c.hero_show_title && title && <h1>{title}</h1>}{c.hero_show_subtitle && subtitle && <p>{subtitle}</p>}{c.hero_show_button && (activeBanner.button_text || c.hero_button_fallback) && resolveLink(activeBanner.button_link || c.hero_button_url) && <a {...resolveLink(activeBanner.button_link || c.hero_button_url)} className="boutique-primary-link">{activeBanner.button_text || c.hero_button_fallback}<ArrowRight size={16} /></a>}{c.hero_note && <small>{c.hero_note}</small>}</div>
-    {image && <div className="boutique-hero-media"><picture>{activeBanner.mobile_image_url && <source media="(max-width: 767px)" srcSet={links.image(activeBanner.mobile_image_url)} />}<img src={links.image(image)} alt={activeBanner.alt_text || title} width="900" height="900" fetchPriority="high" style={imageTransformStyle(transform)} onError={links.fallback} /></picture></div>}
+    {image && <div className="boutique-hero-media"><picture>{activeBanner.mobile_image_url && <source media="(max-width: 767px)" srcSet={links.image(activeBanner.mobile_image_url)} />}<img src={links.image(image)} alt={activeBanner.alt_text || title} width="900" height="900" fetchPriority="high" style={bannerImageStyle(activeBanner,transform)} onError={links.fallback} /></picture></div>}
     {banners.length > 1 && <div className="boutique-hero-controls"><button type="button" aria-label="Banner anterior" onClick={() => onBannerChange((activeBannerIndex - 1 + banners.length) % banners.length)}><ChevronLeft size={18} /></button><span>{activeBannerIndex + 1} / {banners.length}</span><button type="button" aria-label="Próximo banner" onClick={() => onBannerChange((activeBannerIndex + 1) % banners.length)}><ChevronRight size={18} /></button></div>}
   </div></section>;
 }

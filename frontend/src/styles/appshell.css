@@ -1562,6 +1562,19 @@
   .dataview-table { font-size: 13px; }
 }
 
+/* Reserva espaço para o prazo do teste sem encobrir as ações. */
+@media (max-width: 460px) {
+  .topbar:has(.topbar-trial-notice) { gap: 5px; padding-inline: 9px; }
+  .topbar-trial-notice { flex: none; width: max-content; padding: 5px 6px; font-size: 11px; }
+  .topbar-trial-notice svg { display: none; }
+  .topbar:has(.topbar-trial-notice) .topbar-actions .primary-button { padding-inline: 10px; min-width: 0; }
+  .topbar:has(.topbar-trial-notice) .user-chip { margin-left: 0; padding-inline: 3px; min-width: 0; }
+}
+@media (max-width: 381px) {
+  .topbar-trial-compact { display: grid; justify-items: center; line-height: 1.15; }
+  .topbar:has(.topbar-trial-notice) .user-chip > svg { display: none; }
+}
+
 /* Cabeçalho volta a aparecer nos cartões de gerenciamento (Tamanhos, Espessuras,
    Profissionais, Categorias). `styles.css:2921` o esconde porque essas tabelas
    eram só rótulo+valor; agora que usam DataView, sem cabeçalho não há onde

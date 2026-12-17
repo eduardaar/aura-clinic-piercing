@@ -60,7 +60,7 @@ export async function listAppointments(db, where = "", params = [], paging = nul
     SELECT a.*, c.full_name, c.whatsapp, c.instagram, p.name AS professional_name,p.calendar_color,
       j.name AS jewelry_name, j.photo_url AS jewelry_photo,
       v.variation_name AS jewelry_variation_name, v.sku AS jewelry_variant_sku,
-      s.name AS service_name,
+      s.name AS service_name, s.category AS service_category,
       COALESCE((SELECT SUM(pay.amount) FROM payments pay WHERE pay.appointment_id=a.id AND pay.payment_type='sinal' AND pay.status IN ('pago','confirmado')),0) AS deposit_received_value
     FROM ${APPOINTMENT_FROM}
     ${where}
@@ -364,12 +364,13 @@ async function attachAppointmentItems(db, rows = []) {
   if (!ids.length) return rows;
   const placeholders = ids.map(() => "?").join(",");
   const items = await db.all(`
-    SELECT ai.*, s.name AS service_name, p.name AS procedure_name,
+    SELECT ai.*, COALESCE(NULLIF(ai.service_rules_snapshot::jsonb->>'category',''),s.category) AS service_category,
+      s.name AS service_name, p.name AS procedure_name,
       j.name AS jewelry_name, j.photo_url AS jewelry_photo,
       v.variation_name AS jewelry_variation_name, v.sku AS jewelry_variant_sku
     FROM appointment_items ai
-    LEFT JOIN services s ON s.id = ai.service_id
     LEFT JOIN procedures p ON p.id = ai.procedure_id
+    LEFT JOIN services s ON s.id = COALESCE(ai.service_id, p.service_id)
     LEFT JOIN jewelry_inventory j ON j.id = ai.jewelry_id
     LEFT JOIN jewelry_variants v ON v.id = ai.jewelry_variant_id
     WHERE ai.appointment_id IN (${placeholders})

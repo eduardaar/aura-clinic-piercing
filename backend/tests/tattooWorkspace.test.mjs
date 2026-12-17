@@ -1,9 +1,24 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { BASE, createTenant, deleteTenant, loginTenant, platformLogin, req } from "./helpers.mjs";
-import { tattooAge } from "../src/services/tattooAnamnesis.js";
+import { restoreTattooDraft, tattooAge } from "../src/services/tattooAnamnesis.js";
 import { withTenantSchema } from "../src/db/tenantSession.js";
 import { localDate } from "../src/services/utils.js";
+
+test("retomar rascunho antigo conserva relatos e exige aceite do modelo novo", () => {
+  const draft = { accepted: true, image: { publicity: true }, answers: [
+    { key: "other_health", answer: true, detail: "A" },
+    { key: "medication", answer: true, detail: "B" },
+    { key: "other_condition", answer: true, detail: "C" }
+  ] };
+  const form = restoreTattooDraft(draft);
+  assert.equal(form.answers.length, 19);
+  assert.equal(form.answers.at(-1).detail, "A\nUso de medicamentos: B\nOutra condição: C");
+  assert.equal(form.accepted, false);
+  assert.equal(form.image.publicity, false);
+  assert.equal(draft.answers[0].detail, "A");
+  assert.deepEqual(restoreTattooDraft(form), form);
+});
 
 const tenants = [];
 const password = "SenhaTattooTeste123";
@@ -224,6 +239,22 @@ test("agenda compartilhada mostra só ocupação de colegas e impede colisões n
     await expect(`/tattoo/sessions/${tattoo.id}/cancel`, artist, 200, "POST", { resolution: "no_payment", reason: "QA" });
     assert.deepEqual((await expect(slotsPath, undefined, 200, "GET", undefined, clinic.slug)).slots.map((slot) => slot.time), ["11:00", "11:30"]);
 
+    // A clínica liberou o horário, mas uma pendência de outro dia tira
+    // somente a disponibilidade pública do profissional em atraso.
+    await withTenantSchema(clinic.tenant.id, db => db.run(
+      "UPDATE appointments SET appointment_date='2020-01-02',status='em_atendimento' WHERE id=?",
+      [existing.id],
+    ));
+    try {
+      assert.deepEqual((await expect(slotsPath, undefined, 200, "GET", undefined, clinic.slug)).slots, []);
+      assert.deepEqual((await expect(datesPath, undefined, 200, "GET", undefined, clinic.slug)).dates, []);
+      assert.equal((await book(sharedDate)).status, 409);
+    } finally {
+      await withTenantSchema(clinic.tenant.id, db => db.run(
+        "UPDATE appointments SET appointment_date=?,status=?,started_at=NULL WHERE id=?",
+        [sharedDate, existing.status, existing.id],
+      ));
+    }
     const raceDate = "2031-03-12";
     const racing = await Promise.all([
       book(raceDate),
@@ -240,12 +271,45 @@ test("agenda compartilhada mostra só ocupação de colegas e impede colisões n
   }
 });
 
+test("tatuador com pendência vencida só recebe nova sessão por exceção auditada", async () => {
+  const client = await expect("/tattoo/clients", artist, 201, "POST", {
+    full_name: "Cliente QA da exceção", phone: "11941114445",
+  });
+  const input = {
+    client_id: client.id, project_name: "Exceção", procedure: "Tatuagem", description: "Sessão QA",
+    appointment_date: "2031-03-18", appointment_time: "11:00", duration_minutes: 60, total_value: 100,
+  };
+  const started = await expect("/tattoo/sessions", artist, 201, "POST", input);
+  await withTenantSchema(clinic.tenant.id, db => db.run(
+    "UPDATE appointments SET appointment_date='2020-01-05',status='em_atendimento' WHERE id=?",
+    [started.id],
+  ));
+  const path = "/tattoo/sessions?professional_id=" + artistId;
+  const override = { ...input, schedule_override_reason: "Autorização para remarcação" };
+  try {
+    await expect(path, artist, 409, "POST", override);
+    await expect(path, admin, 409, "POST", input);
+    const created = await expect(path, admin, 201, "POST", override);
+    await withTenantSchema(clinic.tenant.id, async db => {
+      const entry = await db.get("SELECT * FROM audit_events WHERE action='schedule_override' AND entity_id=?", [String(created.id)]);
+      assert.equal(entry.reason, override.schedule_override_reason);
+      assert.equal(entry.metadata.professional_id, artistId);
+      assert.deepEqual(entry.metadata.pending_ids, [started.id]);
+      assert.ok(entry.actor_user_id && entry.created_at);
+    });
+    await expect(path, artist, 409, "POST", { ...override, appointment_time: "13:00" });
+    await expect("/tattoo/sessions/"+created.id+"/cancel", artist, 200, "POST", {resolution:"no_payment",reason:"Teste"});
+  } finally {
+    await expect("/tattoo/sessions/"+started.id+"/cancel", artist, 200, "POST", {resolution:"no_payment",reason:"Teste"});
+  }
+});
+
 test("conclui sem estoque e baixa o saldo em pagamentos parciais rastreáveis", async () => {
   const pathToSession="/tattoo/sessions/"+sessionId;
   await expect(pathToSession+"/complete",artist,409,"POST",{});
   const {item}=await expect(pathToSession+"/anamnesis",artist,201,"POST",{});
   const signedBody={
-    ...item.draft,revision:item.revision,template_version:1,accepted:true,
+    ...item.draft,revision:item.revision,template_version:2,accepted:true,
     personal:{...item.draft.personal,full_name:"Cliente compartilhada",cpf:"11144477735",birth_date:"2010-12-31"},
     answers:item.draft.answers.map(answer=>({...answer,answer:false})),
     guardian:{name:"Pessoa Responsável",relationship:"Mãe",rg:"1234567",present:true},
@@ -256,10 +320,39 @@ test("conclui sem estoque e baixa o saldo em pagamentos parciais rastreáveis", 
   const sign="/tattoo/clients/"+clientId+"/anamneses/"+item.id+"/sign";
   for(const invalid of [{guardian:null},{guardian:{...signedBody.guardian,present:false}},{guardian_signature:[]},{professional_signature:[]}])
     await expect(sign,artist,400,"POST",{...signedBody,...invalid});
-  await expect(sign,artist,200,"POST",signedBody);
+  const remote = "/public/tattoo-form";
+  const share = pathToSession+"/share";
+  const expired=await expect(share,artist,201,"POST",{});
+  await withTenantSchema(clinic.tenant.id,db=>db.run("UPDATE tattoo_anamnesis_versions SET share_expires_at=now()-interval '1 minute' WHERE id=?",[item.id]));
+  await expect(remote,null,404,"POST",{token:expired.token},clinic.slug);
+  const old = await expect(share,artist,201,"POST",{});
+  const {token} = await expect(share+"?professional_id="+artistId,admin,201,"POST",{});
+  await expect(remote,null,404,"POST",{token:old.token},clinic.slug);
+  await expect(remote,null,404,"POST",{token},otherClinic.slug);
+  const blank = await expect(remote,null,200,"POST",{token},clinic.slug);
+  assert.equal(blank.draft.personal.full_name,"");
+  assert.equal(blank.draft.personal.cpf,"");
+  assert.ok(blank.draft.answers.every(row=>row.answer===null));
+  await expect(remote,null,400,"POST",{token,submission:{...signedBody,signature:[]}},clinic.slug);
+  await expect(remote,null,200,"POST",{token,submission:signedBody},clinic.slug);
+  await expect(remote,null,404,"POST",{token,submission:signedBody},clinic.slug);
+  const formPath=sign.slice(0,-5);
+  const firstSubmission=(await expect(formPath,artist,200)).item;
+  await expect(formPath+"/return",colleague,404,"POST",{revision:firstSubmission.revision});
+  await expect(formPath+"/return",artist,200,"POST",{revision:firstSubmission.revision});
+  const second=await expect(share,artist,201,"POST",{});
+  await expect(remote,null,200,"POST",{token:second.token,submission:signedBody},clinic.slug);
+  const received=(await expect(formPath,artist,200)).item;
+  assert.ok(received.remote_submission);
   await expect(pathToSession+"/complete",artist,409,"POST",{});
+  const review = {...signedBody,revision:received.revision,personal:{full_name:"Alteração indevida"}};
+  await expect(sign,artist,400,"POST",{...review,guardian_signature:[]});
+  const final = (await expect(sign,artist,200,"POST",review)).item;
+  assert.equal(final.snapshot.personal.full_name,signedBody.personal.full_name);
+  assert.ok(final.snapshot.signatures.client.remote);
+  assert.ok((await expect("/tattoo/anamneses",artist,200)).items.some(row=>row.id===received.id && row.signed_at));
   const execution = await expect(`/tattoo/sessions/${sessionId}/complete`, artist, 200, "POST", {
-    indicator:"Ciclo QA",indicator_confirmed:true,
+
     amount: 150,
     method: "Dinheiro",
     executed_minutes: 155,
@@ -320,7 +413,7 @@ test("rascunho, assinatura, histórico e PDF da tatuagem funcionam com acesso re
   await expect("/tattoo/clients", artist, 400, "POST", { ...data, cpf: "111.111.111-11" });
   const base = `/tattoo/clients/${byCpf.id}/anamneses`;
   const list = await expect(base, artist, 200);
-  assert.equal(list.template.questions.length, 21);
+  assert.equal(list.template.questions.length, 19);
   assert.equal(list.items.length, 0);
   const { item } = await expect(base, artist, 201, "POST", {});
   assert.equal((await expect(base, artist, 201, "POST", {})).item.id, item.id);
@@ -335,7 +428,7 @@ test("rascunho, assinatura, histórico e PDF da tatuagem funcionam com acesso re
   const complete = {
     ...saved.item.draft,
     revision: saved.item.revision,
-    template_version: 1,
+    template_version: 2,
     personal: { ...saved.item.draft.personal, age: 999 },
     answers: saved.item.draft.answers.map((answer) => ({ ...answer, answer: answer.key === "allergies", detail: "" })),
     procedure: { region: "Antebraço", description: "Flores e linhas finas", value: "320,00" },
@@ -350,7 +443,7 @@ test("rascunho, assinatura, histórico e PDF da tatuagem funcionam com acesso re
   complete.accepted = true;
   await expect(sign, artist, 400, "POST", { ...complete, personal: { ...complete.personal, cpf: "12345678900" } });
   await expect(sign, artist, 400, "POST", { ...complete, signature: [[[50, 50], [50, 50]]] });
-  await expect(sign, artist, 409, "POST", { ...complete, template_version: 2 });
+  await expect(sign, artist, 409, "POST", { ...complete, template_version: 99 });
   await expect(sign, artist, 400, "POST", { ...complete, professional_signature: [] });
   const signed = (await expect(sign, artist, 200, "POST", complete)).item;
   assert.equal(signed.snapshot.age, tattooAge("1990-12-03"));
@@ -382,7 +475,7 @@ test("rascunho, assinatura, histórico e PDF da tatuagem funcionam com acesso re
   await expect(`${base}/${next.id}/pdf`, artist, 409);
   await expect(`${path}/pdf`, colleague, 404);
   await expect(path, piercer, 403);
-  await expect(`${path}?professional_id=${artistId}`, admin, 403);
+  await expect(`${path}?professional_id=${artistId}`, admin, 200);
   await expect(path, artist, 403, "GET", undefined, otherClinic.slug);
   await expect(path, null, 401, "GET", undefined, clinic.slug);
   const audit = await withTenantSchema(clinic.tenant.id, (db) => db.all(

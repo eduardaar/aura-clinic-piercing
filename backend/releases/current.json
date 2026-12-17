@@ -1,27 +1,27 @@
 {
-  "id": "2026-12-16-agenda-atendimento-catalogo",
+  "id": "2026-12-17-tatuagem-agenda-e-catalogo",
   "announcements": [
     {
-      "slug": "agenda-e-revisao-do-atendimento",
-      "title": "Agenda compartilhada e revisão do atendimento",
-      "summary": "Informe a duração em horas e confira as pendências de finalização na agenda.",
-      "category": "Agenda",
-      "content": "A agenda considera a ocupação de toda a equipe. Ao iniciar o atendimento, registre o início. Confira as joias usadas e confirme o indicador químico aprovado ao finalizar. Após 24 horas do horário previsto, atendimentos iniciados e ainda abertos impedem novas reservas para o profissional até a regularização."
-    },
-    {
-      "slug": "assinaturas-na-anamnese-de-tatuagem",
-      "title": "Assinaturas na anamnese de tatuagem",
-      "summary": "Preencha a ficha e colha as assinaturas na própria sessão.",
+      "slug": "ficha-de-tatuagem-no-estudio-ou-por-link",
+      "title": "Ficha de tatuagem no estúdio ou por link",
+      "summary": "Escolha o tatuador e abra a ficha da sessão para preencher no tablet ou compartilhar com o cliente.",
       "category": "Tatuagem",
-      "content": "Abra Anamnese do Cliente e confira a data de nascimento. Cliente e profissional assinam na tela. Para menores de 18 anos, registre também os dados do responsável, confirme a presença e solicite a assinatura dele."
+      "content": "O link vale por 24 horas e aceita um único envio. Confira as respostas e os alertas de saúde antes de assinar no estúdio. Para menores de idade, o responsável também precisa comparecer e assinar. Consulte e imprima as fichas finalizadas nas abas Ficha de anamnese e Clientes."
     },
     {
-      "slug": "cores-e-pedidos-do-catalogo",
-      "title": "Cores e pedidos pelo WhatsApp",
-      "summary": "Clientes podem escolher a pedraria e a anodização entre as opções disponíveis.",
+      "slug": "pendencias-por-profissional-e-indicador",
+      "title": "Pendências de agenda por profissional",
+      "summary": "A confirmação do indicador químico é obrigatória apenas para atendimentos com perfuração.",
+      "category": "Agenda",
+      "content": "Se um atendimento iniciado continuar em aberto após 24 horas do horário agendado, o profissional fica impedido de fazer novas reservas até regularizar as pendências vencidas. O administrador pode registrar o motivo de uma exceção para criar uma reserva. O atendimento continua pendente."
+    },
+    {
+      "slug": "banners-e-carrinho-com-fotos",
+      "title": "Banners do catálogo e carrinho com fotos",
+      "summary": "Em Catálogo, abra Banners para configurar imagens, ordem e destinos dos destaques.",
       "category": "Catálogo",
-      "content": "Ao finalizar o pedido, o cliente pode revisar a mensagem com as peças, variações, quantidades e valores antes de enviá-la pelo WhatsApp da clínica. Para joias esgotadas, pode consultar a previsão de reposição."
+      "content": "Confira a prévia para celular e computador antes de publicar. No carrinho, o cliente pode ajustar as quantidades e conferir a foto, o preço unitário e o subtotal de cada joia. Ao finalizar pelo WhatsApp, ele revisa e envia a mensagem com os itens e o valor total."
     }
   ],
-  "source_digest": "863cc0194848a9dc875abfa604fc56dc486b47a646b60a08188314a6722dbba8"
+  "source_digest": "5fb13c46f1f4ea49e32735ccc8ad9f7f76efda377ae07d2d36d07d899f029278"
 }

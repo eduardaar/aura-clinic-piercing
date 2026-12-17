@@ -27,6 +27,7 @@ const PUBLIC_ROUTE_METHODS = new Set([
   "GET /api/booking/slots",
   "GET /api/booking/dates",
   "POST /api/booking/price-quote",
+  "POST /api/public/tattoo-form",
   "POST /api/booking/requests"
 ]);
 

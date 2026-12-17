@@ -99,9 +99,9 @@ await stage("H-01/H-05", async () => {
     if (name === "QA Estoque Loja") ids.costCenter = center.json?.id;
   }
   for (const supplier of [
-    ["QA Titanium Brasil Ltda", "12345678000190"],
-    ["QA Medical Supply Ltda", "22345678000190"],
-    ["QA Agua Serra Azul", "32345678000190"],
+    ["QA Titanium Brasil Ltda", "12345678000195"],
+    ["QA Medical Supply Ltda", "22345678000149"],
+    ["QA Agua Serra Azul", "32345678000100"],
   ]) {
     const response = await expect("H-05.3", `Cria fornecedor ${supplier[0]}`, "/finance/suppliers", { method: "POST", body: { name: supplier[0], person_type: "PJ", document: supplier[1] } });
     if (supplier[0].includes("Titanium")) ids.supplierProduct = response.json?.id;
@@ -122,14 +122,11 @@ await stage("H-02/H-04", async () => {
     { key: "nostril", name: "QA Perfuracao nostril", duration_minutes: 45, price: 140, deposit_value: 50 },
     { key: "troca", name: "QA Troca de joia", duration_minutes: 20, price: 35, deposit_value: 0 },
   ]) {
-    const response = await expect("H-03.1", `Cria servico ${service.name}`, "/services", { method: "POST", body: service });
+    const response = await expect("H-03.1", `Cria servico ${service.name}`, "/services", { method: "POST", body: { ...service, category:service.key==="troca"?"Troca":"Piercing", body_area:service.key==="helix"?"Helix":"", active_online_booking:true,postcare_enabled:true,postcare_days:[7,15,30] } });
     ids[service.key] = response.json?.id;
   }
-  const procedure = await expect("H-03.4", "Cria procedimento Helix vinculado ao servico", "/procedures", { method: "POST", body: {
-    service_id: ids.helix, name: "QA Helix simples", body_area: "Helix", price: 120, duration_minutes: 45,
-    aftercare_instructions: "Higienizar com soro fisiologico e nao manipular a joia.",
-  }});
-  ids.procedure = procedure.json?.id;
+  const service = await call("/services");
+  check("H-03.4", "Cadastro unificado lista o procedimento Helix", items(service.json).some(row => row.id === ids.helix), { status:service.status });
   await expect("H-03.2", "Helix fica vinculado apenas a Marina", `/professionals/${ids.marina}`, { method: "PATCH", body: { service_ids: [ids.helix, ids.nostril, ids.troca], active: true } });
   await expect("H-03.3", "Rafael nao recebe Helix", `/professionals/${ids.rafael}`, { method: "PATCH", body: { service_ids: [ids.nostril, ids.troca], active: true } });
   for (const professionalId of [ids.marina, ids.rafael]) {
@@ -189,8 +186,9 @@ await stage("H-06/H-12", async () => {
     { key: "needle", name: "QA Agulha descartavel 18G", unit: "unidade", minimum_quantity: 20, cost_value: 3.5 },
     { key: "water", name: "QA Agua mineral 500 ml", unit: "unidade", minimum_quantity: 12, cost_value: 3 },
   ]) {
-    const response = await expect("H-09.1", `Cria material ${material.name}`, "/consumables", { method: "POST", body: { ...material, quantity: 0 } });
+    const response = await expect("H-09.1", `Cria material ${material.name}`, "/jewelry", { method: "POST", body: { ...material, category:"Materiais de consumo", item_classification:"material",can_publish:false, can_sell:false, can_use_in_service:true, track_stock:true, track_lots:true, quantity: 0 } });
     ids[material.key] = response.json?.id;
+    ids[material.key+"Variant"] = response.json?.variants?.[0]?.id;
   }
   const productPurchaseBody = {
     supplier_id: ids.supplierProduct, purchase_date: new Date().toISOString().slice(0, 10), first_due_date: nextWeekday(1, 10),
@@ -207,32 +205,39 @@ await stage("H-06/H-12", async () => {
     supplier_id: ids.supplierMaterial, purchase_date: new Date().toISOString().slice(0, 10), first_due_date: nextWeekday(1, 15),
     installment_count: 2, payment_method: "Boleto", cost_center_id: ids.costCenter, category: "Materiais de consumo",
     items: [
-      { item_type: "consumable", consumable_id: ids.glove, quantity: 4, unit_cost: 42, batch_code: `LUV-${run}`, expiry_date: "2028-12-31" },
-      { item_type: "consumable", consumable_id: ids.needle, quantity: 50, unit_cost: 3.5, batch_code: `AGU-${run}`, expiry_date: "2029-06-30" },
-      { item_type: "consumable", consumable_id: ids.water, quantity: 24, unit_cost: 3 },
+      { item_type: "consumable", product_id: ids.glove, product_variant_id:ids.gloveVariant, quantity: 4, unit_cost: 42, batch_code: `LUV-${run}`, expiry_date: "2028-12-31" },
+      { item_type: "consumable", product_id: ids.needle, product_variant_id:ids.needleVariant, quantity: 50, unit_cost: 3.5, batch_code: `AGU-${run}`, expiry_date: "2029-06-30" },
+      { item_type: "consumable", product_id: ids.water, product_variant_id:ids.waterVariant, quantity: 24, unit_cost: 3 },
     ],
   }});
   ids.materialPurchase = consumablePurchase.json?.id;
-  check("H-11.2", "Compra de materiais gera duas parcelas e lotes", consumablePurchase.json?.payables?.length === 2 && consumablePurchase.json?.items?.every((item) => item.item_type === "consumable"), consumablePurchase.json?.items);
-  await expect("H-12.1", "Saida manual valida material", `/consumables/${ids.water}/movements`, { method: "POST", body: { movement_type: "Saida", quantity: 3, notes: "QA recepcao" } });
-  const excessive = await call(`/consumables/${ids.water}/movements`, { method: "POST", body: { movement_type: "Saida", quantity: 999, notes: "QA excesso" } });
-  check("H-12.2", "Material nao permite saldo negativo", excessive.status === 400, { status: excessive.status, error: excessive.json?.error });
-  const lotA = await expect("H-12.3", "Vincula primeiro lote ao saldo historico", `/consumables/${ids.water}/lots`, { method: "POST", body: {
-    batch_code: `AGUA-A-${run}`, quantity: 10, expiry_date: "2028-01-31", increase_stock: false,
+  const lots = items((await call("/inventory/lots")).json).filter(lot=>lot.purchase_order_id===ids.materialPurchase);
+  check("H-11.2", "Compra de materiais gera duas parcelas e lotes",
+    consumablePurchase.json?.payables?.length === 2 &&
+    consumablePurchase.json?.items?.length === 3 &&
+    consumablePurchase.json.items.every(item => item.purchase_purpose === "consumption") &&
+    lots.some(lot=>lot.inventory_item_id===ids.glove && Number(lot.remaining_quantity)===4) &&
+    lots.some(lot=>lot.inventory_item_id===ids.needle && Number(lot.remaining_quantity)===50), {lots,items:consumablePurchase.json?.items});
+  await expect("H-12.1", "Saida manual valida material", `/jewelry/${ids.water}/movements`, { method: "POST", body: { movement_type: "Saida", quantity: 3, notes: "QA recepcao" } });
+  const excessive = await call(`/jewelry/${ids.water}/movements`, { method: "POST", body: { movement_type: "Saida", quantity: 999, notes: "QA excesso" } });
+  check("H-12.2", "Material nao permite saldo negativo", excessive.status === 409, { status: excessive.status, error: excessive.json?.error });
+  const lotA = await expect("H-12.3", "Vincula primeiro lote ao saldo historico", `/jewelry/${ids.water}/lots`, { method: "POST", body: {
+    product_variant_id:ids.waterVariant,batch_code: `AGUA-A-${run}`, quantity: 10, expiry_date: "2028-01-31", increase_stock: false,
   }});
-  const lotB = await expect("H-12.4", "Vincula segundo lote somente ao saldo ainda sem lote", `/consumables/${ids.water}/lots`, { method: "POST", body: {
-    batch_code: `AGUA-B-${run}`, quantity: 10, expiry_date: "2028-06-30", increase_stock: false,
+  const lotB = await expect("H-12.4", "Vincula segundo lote somente ao saldo ainda sem lote", `/jewelry/${ids.water}/lots`, { method: "POST", body: {
+    product_variant_id:ids.waterVariant,batch_code: `AGUA-B-${run}`, quantity: 10, expiry_date: "2028-06-30", increase_stock: false,
   }});
-  const excessiveLot = await call(`/consumables/${ids.water}/lots`, { method: "POST", body: {
-    batch_code: `AGUA-C-${run}`, quantity: 2, expiry_date: "2029-01-31", increase_stock: false,
+  const excessiveLot = await call(`/jewelry/${ids.water}/lots`, { method: "POST", body: {
+    product_variant_id:ids.waterVariant,batch_code: `AGUA-C-${run}`, quantity: 2, expiry_date: "2029-01-31", increase_stock: false,
   }});
   check("H-12.5", "Soma dos lotes nao pode superar o saldo do material", excessiveLot.status === 400, { status: excessiveLot.status, error: excessiveLot.json?.error });
-  await expect("H-12.6", "Saida manual reduz primeiro o lote com validade mais proxima", `/consumables/${ids.water}/movements`, { method: "POST", body: { movement_type: "Saida", quantity: 4, notes: "QA baixa FEFO" } });
-  const lotsAfterOutput = await call(`/consumables/${ids.water}/lots`);
-  check("H-12.7", "Baixa FEFO preserva lote posterior", Number(lotsAfterOutput.json?.find((item) => item.id === lotA.json?.id)?.remaining_quantity) === 6 && Number(lotsAfterOutput.json?.find((item) => item.id === lotB.json?.id)?.remaining_quantity) === 10, lotsAfterOutput.json);
-  await expect("H-09.2", "Configura receita de consumo do Helix", `/services/${ids.helix}/consumables`, { method: "PUT", body: { items: [
-    { consumable_id: ids.glove, quantity: 1 }, { consumable_id: ids.needle, quantity: 1 },
-  ] }});
+  await expect("H-12.6", "Saida manual reduz primeiro o lote com validade mais proxima", `/jewelry/${ids.water}/movements`, { method: "POST", body: { movement_type: "Saida", quantity: 4, notes: "QA baixa FEFO" } });
+  const lotsAfterOutput = await call("/inventory/lots");
+  check("H-12.7", "Baixa FEFO preserva lote posterior", Number(items(lotsAfterOutput.json).find((item) => item.id === lotA.json?.id)?.remaining_quantity) === 6 && Number(items(lotsAfterOutput.json).find((item) => item.id === lotB.json?.id)?.remaining_quantity) === 10, lotsAfterOutput.json);
+  await expect("H-09.2","Configura receita de consumo do Helix", "/services/"+ids.helix, {method:"PATCH",body:{
+    inventory_items:[ids.glove,ids.needle].map((inventory_item_id,index)=>({inventory_item_id,inventory_variant_id:[ids.gloveVariant,ids.needleVariant][index],quantity:1,is_required:true,auto_consume:true,usage_stage:"procedure"}))
+  }});
+
 });
 
 await stage("H-13/H-17", async () => {
@@ -265,8 +270,11 @@ await stage("H-13/H-17", async () => {
     orientations_confirmed: true, health_declaration: "Nega comorbidades", form_data: { qa: true },
     signature_data_url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEUlEQVR4nGPgEpHjEpFjgFAABk4A8Z5vd+AAAAAASUVORK5CYII=",
   }});
+  await expect("H-15.3", "Registra indicador químico da perfuração", "/appointments/"+ids.appointment+"/chemical-indicators", {
+    method:"POST",body:{appointment_item_id:appointment.json?.items?.[0]?.id,identification:"Lote QA",result:"aprovado"}
+  });
   const completed = await expect("H-16.1", "Conclui atendimento com pagamento parcial e receber parcelado", `/appointments/${ids.appointment}/complete`, { method: "POST", body: {
-    payments: [{ amount: 60, method: "Pix", status: "pago" }], installment_count: 2,
+    indicator_confirmed:true, payments: [{ amount: 60, method: "Pix", status: "pago" }], installment_count: 2,
     first_due_date: nextWeekday(5, 10), payment_method: "Cartao",
   }});
   check("H-16.2", "Agenda fica atendida", completed.json?.status === "atendido", completed.json);
@@ -414,24 +422,23 @@ await stage("H-22/H-27 e conciliacao", async () => {
       (SELECT COUNT(*) FROM sales_orders) orders,
       (SELECT COUNT(*) FROM financial_entries) financial_entries,
       (SELECT COUNT(*) FROM stock_movements) stock_movements,
-      (SELECT COUNT(*) FROM consumable_stock_movements) consumable_movements,
       (SELECT COUNT(*) FROM client_credits) client_credits`),
     appointment: await db.get(`SELECT a.id, a.status, a.stock_deducted,
-      (SELECT COUNT(*) FROM sales_orders so WHERE so.appointment_id=a.id AND so.order_type='ordem_servico') service_orders,
+      (SELECT COUNT(*) FROM service_executions so WHERE so.appointment_id=a.id) executions,
       (SELECT COUNT(*) FROM appointment_consumptions ac WHERE ac.appointment_id=a.id) consumptions,
       (SELECT COUNT(*) FROM post_care_followups pc WHERE pc.appointment_id=a.id) postcare
       FROM appointments a WHERE a.id=?`, [ids.appointment]),
     serviceFinance: await db.get(`SELECT
       (SELECT COUNT(*) FROM payments WHERE appointment_id=?) payments,
-      (SELECT COUNT(*) FROM financial_entries WHERE source_type='sales_order' AND source_id=(SELECT id FROM sales_orders WHERE appointment_id=? AND order_type='ordem_servico') AND status!='canceled') receivables,
-      (SELECT COALESCE(SUM(amount),0) FROM financial_entries WHERE source_type='sales_order' AND source_id=(SELECT id FROM sales_orders WHERE appointment_id=? AND order_type='ordem_servico') AND status!='canceled') receivable_total`, [ids.appointment, ids.appointment, ids.appointment]),
+      (SELECT COUNT(*) FROM financial_entries WHERE source_type='service_execution' AND entry_type='receivable' AND source_id=(SELECT id FROM service_executions WHERE appointment_id=?) AND status!='canceled') receivables,
+      (SELECT COALESCE(SUM(amount),0) FROM financial_entries WHERE source_type='service_execution' AND entry_type='receivable' AND source_id=(SELECT id FROM service_executions WHERE appointment_id=?) AND status!='canceled') receivable_total`, [ids.appointment, ids.appointment, ids.appointment]),
     duplicates: await db.get(`SELECT
       (SELECT COUNT(*) FROM (SELECT source_key FROM financial_entries WHERE source_key IS NOT NULL GROUP BY source_key HAVING COUNT(*)>1) x) duplicate_source_keys,
-      (SELECT COUNT(*) FROM (SELECT appointment_id FROM sales_orders WHERE appointment_id IS NOT NULL AND order_type='ordem_servico' GROUP BY appointment_id HAVING COUNT(*)>1) x) duplicate_service_orders,
+      (SELECT COUNT(*) FROM (SELECT appointment_id FROM service_executions WHERE appointment_id IS NOT NULL GROUP BY appointment_id HAVING COUNT(*)>1) x) duplicate_executions,
       (SELECT COUNT(*) FROM jewelry_variants WHERE quantity<0) negative_variant_stock,
-      (SELECT COUNT(*) FROM consumables WHERE quantity<0) negative_consumable_stock,
+      (SELECT COUNT(*) FROM jewelry_inventory WHERE quantity<0) negative_consumable_stock,
       (SELECT COUNT(*) FROM (
-        SELECT c.id FROM consumables c LEFT JOIN consumable_lots l ON l.consumable_id=c.id
+        SELECT c.id FROM jewelry_inventory c LEFT JOIN inventory_item_lots l ON l.inventory_item_id=c.id
         GROUP BY c.id HAVING COALESCE(SUM(l.remaining_quantity),0) > MAX(c.quantity)
       ) inconsistent_lots) lot_stock_excess`),
     credits: await db.get(`SELECT
@@ -445,7 +452,8 @@ await stage("H-22/H-27 e conciliacao", async () => {
       (SELECT COUNT(*) FROM financial_entries WHERE source_type='appointment_cancellation' AND entry_type='expense') appointment_refunds,
       (SELECT COUNT(*) FROM financial_entries WHERE source_type='sales_return' AND entry_type='expense') sales_refunds`),
   }));
-  check("DB-01", "Atendimento tem uma ordem, consumo e tres pos-atendimentos", Number(reconciliation.appointment?.service_orders) === 1 && Number(reconciliation.appointment?.consumptions) === 2 && Number(reconciliation.appointment?.postcare) === 3, reconciliation.appointment);
+  check("DB-01", "Atendimento tem uma execução, consumo e tres pos-atendimentos", Number(reconciliation.appointment?.executions) === 1 && Number(reconciliation.appointment?.consumptions) === 2 && Number(reconciliation.appointment?.postcare) === 3, reconciliation.appointment);
+  check("DB-06", "Sinal e pagamento parcial deixam R$ 80 em duas parcelas", Number(reconciliation.serviceFinance.payments) === 2 && Number(reconciliation.serviceFinance.receivables) === 2 && money(reconciliation.serviceFinance.receivable_total) === 8000, reconciliation.serviceFinance);
   check("DB-02", "Nao ha chaves duplicadas nem estoque negativo", Object.values(reconciliation.duplicates || {}).every((value) => Number(value) === 0), reconciliation.duplicates);
   check("DB-03", "Creditos emitidos fecham: emitido = usado + restante", money(reconciliation.credits?.issued) === money(Number(reconciliation.credits?.used || 0) + Number(reconciliation.credits?.remaining || 0)), reconciliation.credits);
   check("DB-04", "Compra idempotente tem um movimento e duas parcelas", Number(reconciliation.purchase?.product_movements) === 1 && Number(reconciliation.purchase?.payables) === 2, reconciliation.purchase);
@@ -461,6 +469,7 @@ const summary = {
   results,
   ids,
 };
+console.log("QA_RESUMO="+JSON.stringify({totals:summary.totals,failures:summary.failures.map(f=>[f.case,f.description,JSON.stringify(f.detail)?.slice(0,140)]),reconciliation:ids.reconciliation}));
 console.log(`QA_RESULT_JSON=${JSON.stringify(summary)}`);
 await pool.end();
 process.exitCode = summary.totals.failed ? 2 : 0;

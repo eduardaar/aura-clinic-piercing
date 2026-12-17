@@ -13,6 +13,11 @@ const product = (id, quantity, extra = {}) => ({ id, name: `Joia ${id}`, quantit
   is_catalog_active: 1, is_published: 1, virtual_store_active: 1, category: "Labret", variants: [], ...extra });
 beforeEach(() => {
   localStorage.clear();
+  publicApiFetch.mockImplementation(async(path,options={})=>{
+    const {items=[]}=JSON.parse(options.body || "{}");
+    const total=items.reduce((sum,item)=>sum+(item.product_variant_id===21?120:100)*item.quantity,0);
+    return {ok:true,json:async()=>path==="/catalog/price-quote"?{valid:true,final_amount:total}:{}};
+  });
   window.history.replaceState({}, "", "/catalogo?t=clinica-a&q=joia&material=Titânio");
   catalog.data = { theme: { show_out_of_stock: 0, show_buy_button: 1 }, whatsapp_phone: "71999999999",
     catalogSections: [{ section_type: "featured_products", is_active: 1 }],
@@ -20,6 +25,21 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 describe("PublicCatalog", () => {
+  it("o destino de promoção do banner considera as variantes e permite voltar ao catálogo", async () => {
+    window.history.replaceState({}, "", "/catalogo?t=clinica-a&promotion=9");
+    catalog.data.items[1].variants = [{ id: 21, quantity: 2, promotion_ids: [9] }];
+    catalog.data.banners = [{ image_url: "/uploads/banner.webp", button_link: "/catalogo?promotion=9", button_text: "Ver promoção", is_active: 1 }];
+    catalog.data.catalogSections.unshift({ section_type: "hero", is_active: 1 });
+    render(<PublicCatalog />);
+    expect(screen.getByRole("link", {name:"Ver promoção"})).toHaveAttribute("href","/catalogo?t=clinica-a&promotion=9");
+    const products = document.querySelector("#catalog-products");
+    expect(products).not.toHaveTextContent("Joia 1");
+    expect(products).toHaveTextContent("Joia 2");
+    await userEvent.click(screen.getAllByRole("button", {name: "Limpar filtros"})[0]);
+    expect(products).toHaveTextContent("Joia 1");
+    expect(window.location.search).toBe("?t=clinica-a");
+  });
+
   it("sempre permite limpar categorias mesmo quando Todos não foi cadastrado pela loja", () => {
     catalog.data.catalogSections.unshift({ section_type: "categories", is_active: 1 });
     catalog.data.categories = ["Labret"];
@@ -120,15 +140,14 @@ describe("PublicCatalog", () => {
     const quantity = screen.getByRole("spinbutton", { name: "Quantidade" });
     fireEvent.change(quantity, { target: { value: "" } });
     expect(quantity.value).toBe("");
-    expect(screen.getByRole("button", { name: "Finalizar no site" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Finalizar pedido" })).toBeDisabled();
     expect(screen.queryByRole("link", { name: "Finalizar no site" })).not.toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("Informe quantidades inteiras");
     fireEvent.change(quantity, { target: { value: "4" } });
-    expect(screen.getByRole("button", { name: "Finalizar no site" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Finalizar pedido" })).toBeDisabled();
     fireEvent.change(quantity, { target: { value: "2" } });
-    expect(screen.getByRole("link", { name: "Finalizar no site" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Finalizar pedido" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Finalizar no site" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Finalizar pedido" })).toBeInTheDocument();
   });
   it("informa produto ausente sem mostrar um produto diferente", () => {
     window.history.replaceState({}, "", "/catalogo/produto/999?t=clinica-a");
@@ -259,4 +278,42 @@ it("leva pedraria, anodização, quantidade e subtotal do SKU ao WhatsApp da cl�
   expect(link.pathname).toBe("/5571999999999");
   for(const text of ["Rosa","Dourado","Quantidade: 1","Subtotal","120,00","Joia 4","Quantidade: 2","320,00"]) expect(link.searchParams.get("text")).toContain(text);
   expect(JSON.parse(localStorage.getItem("aura-catalog-order:clinica-a"))[1].selected_variant_id).toBe(21);
+});
+
+it("mostra foto, preço, subtotal e mantém o WhatsApp sincronizado ao alterar e remover a quantidade",async()=>{
+  window.history.replaceState({}, "", "/catalogo/produto/2?t=clinica-a");
+  Object.assign(catalog.data.theme,{show_buy_button:0,show_whatsapp_button:1,show_schedule_button:1});
+  catalog.data.items[1].images=[{image_url:"/uploads/joia.webp"}];
+  render(<PublicCatalog/>);
+  const user=userEvent.setup();
+  await user.click(screen.getByRole("button",{name:"Adicionar 1 ao carrinho"}));
+  expect(screen.getByRole("dialog").querySelector("img")).toHaveAttribute("src","/uploads/joia.webp");
+  await user.click(screen.getByRole("button",{name:/Aumentar quantidade de Joia 2/}));
+  expect(screen.getByText(/Subtotal.*200,00/)).toBeInTheDocument();
+  expect(screen.getByText(/Valor unitário.*100,00/)).toBeInTheDocument();
+  const message=()=>new URL(screen.getByRole("link",{name:"Finalizar pedido"}).href).searchParams.get("text");
+  expect(message()).toContain("Quantidade: 2");
+  await user.click(screen.getByRole("button",{name:/Diminuir quantidade de Joia 2/}));
+  expect(message()).toContain("Quantidade: 1");
+  await user.click(screen.getByRole("button",{name:"Remover"}));
+  expect(screen.queryByRole("link",{name:"Finalizar pedido"})).toBeNull();
+});
+
+it("usa a cotação atual nos itens e no total e recusa uma cotação indisponível", async()=>{
+  window.history.replaceState({}, "", "/catalogo/produto/2?t=clinica-a");
+  publicApiFetch.mockImplementation(async (path, options={})=>{
+    if(path!=="/catalog/price-quote") return {ok:true,json:async()=>({})};
+    const qty=JSON.parse(options.body).items[0].quantity;
+    return {ok:qty===1,json:async()=>qty===1?{valid:true,unit_prices:[125],discount_amount:5,final_amount:120}:{valid:false,error:"Estoque insuficiente"}};
+  });
+  render(<PublicCatalog/>);
+  const user=userEvent.setup();
+  await user.click(screen.getByRole("button",{name:"Adicionar 1 ao carrinho"}));
+  const link=await screen.findByRole("link",{name:"Finalizar pedido"});
+  const message=new URL(link.href).searchParams.get("text");
+  expect(message).toMatch(/Valor unitário: .*125,00/);
+  expect(message).toMatch(/Total do pedido: .*120,00/);
+  await user.click(screen.getByRole("button",{name:/Aumentar quantidade de Joia 2/}));
+  await screen.findByText(/Estoque insuficiente/);
+  expect(screen.queryByRole("link",{name:"Finalizar pedido"})).toBeNull();
 });

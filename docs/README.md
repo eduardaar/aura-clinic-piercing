@@ -8,6 +8,7 @@ confundidos com a regra de produto vigente.
 
 | Documento | Conteúdo |
 | --- | --- |
+| [Revisão das jornadas de 17/12/2026](./REVISAO-JORNADAS-2026-12-17.md) | Anamnese, finalização, bloqueio individual, banners, carrinho e testes locais. |
 | [Agenda e catálogo de 16/12/2026](./RELATORIO-AGENDA-CATALOGO-2026-12-16.md) | Alterações locais, migration 0060, cobertura e validações pendentes. |
 | [ESTADO-ATUAL.md](./ESTADO-ATUAL.md) | **O que está entregue, o que é parcial, o que está pendente e o que nunca foi validado contra serviço externo.** Atualize aqui sempre que uma pendência for resolvida ou uma nova aparecer. |
 

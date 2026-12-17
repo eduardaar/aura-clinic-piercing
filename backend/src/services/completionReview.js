@@ -1,3 +1,4 @@
+import { isPiercing } from "../config/procedureType.js";
 import { FinancialRuleError } from "./finance.js";
 import { localTimestamp } from "./utils.js";
 import { recordAudit } from "./audit.js";
@@ -17,21 +18,69 @@ export async function pendingReviews(db, professionalId = null, overdueOnly = fa
   );
 }
 
-export async function assertCanSchedule(db, professionalId, actor = null) {
-  for (const id of new Set([Number(professionalId), Number(actor?.professional_id)].filter(Boolean))) {
-    if ((await pendingReviews(db, id, true)).length) throw new FinancialRuleError(overdueMessage, 409);
+export async function assertCanSchedule(db, professionalId, req) {
+  const admin = req.user.role === "admin";
+  const ids = [professionalId, !admin && req.user.professional_id].map(Number).filter(Boolean);
+  for (const id of new Set(ids)) {
+    const pending = await pendingReviews(db, id, true);
+    if (!pending.length) continue;
+    if (!admin) throw new FinancialRuleError(overdueMessage, 409);
+    const reason = req.body.schedule_override_reason;
+    if (typeof reason !== "string" || !reason.trim() || reason.trim().length > 500)
+      throw new FinancialRuleError(
+        overdueMessage + " Informe o motivo da liberação administrativa (até 500 caracteres).",
+        409,
+      );
+    return { reason: reason.trim(), professional_id: id, pending_ids: pending.map((row) => row.id) };
   }
+}
+
+export async function auditScheduleOverride(tx, req, appointmentId, override) {
+  if (!override) return;
+  const { reason, ...metadata } = override;
+  await recordAudit(tx, {
+    req,
+    module: "appointments",
+    action: "schedule_override",
+    entityType: "appointment",
+    entityId: appointmentId,
+    reason,
+    metadata,
+  });
+}
+
+async function requiresIndicator(db, appointment) {
+  if (appointment.tattoo_project_id) return false;
+  const items = await db.all(
+    `SELECT ai.id,COALESCE(NULLIF(ai.service_rules_snapshot::jsonb->>'category',''),s.category) AS category,
+            COALESCE(s.name,p.name) AS name
+       FROM appointment_items ai LEFT JOIN procedures p ON p.id=ai.procedure_id
+       LEFT JOIN services s ON s.id=COALESCE(ai.service_id,p.service_id)
+      WHERE ai.appointment_id=? AND (ai.service_id IS NOT NULL OR ai.procedure_id IS NOT NULL)`,
+    [appointment.id],
+  );
+  if (items.length) {
+    const required = items.filter((item) => isPiercing(item.category, item.name));
+    return required.length ? required.map((item) => item.id) : false;
+  }
+  const service =
+    appointment.service_id && (await db.get("SELECT category,name FROM services WHERE id=?", [appointment.service_id]));
+  return isPiercing(service?.category, service?.name || appointment.procedure);
 }
 
 export async function reviewIndicator(db, req, appointment) {
   if (appointment.status === "atendido") return;
+  const required = await requiresIndicator(db, appointment);
+  if (!required) return;
   const indicators = await db.all(
-    "SELECT id,result FROM procedure_chemical_indicators WHERE appointment_id=? AND status='ativo' FOR UPDATE",
+    "SELECT id,result,appointment_item_id FROM procedure_chemical_indicators WHERE appointment_id=? AND status='ativo' FOR UPDATE",
     [appointment.id],
   );
   if (
     req.body.indicator_confirmed !== true ||
     !indicators.length ||
+    (Array.isArray(required) &&
+      !indicators.some((row) => required.includes(row.appointment_item_id) || !row.appointment_item_id)) ||
     indicators.some((row) => row.result !== "aprovado")
   )
     throw new FinancialRuleError(
