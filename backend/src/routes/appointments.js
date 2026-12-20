@@ -863,7 +863,8 @@ router.patch("/api/appointments/:id", withFeature("agenda", async (req, res, db)
       );
       if (scheduleChanged || professionalChanged || confirmingWhatsapp || changedOccupancy) {
         const professional = await tx.get("SELECT active FROM professionals WHERE id=? FOR UPDATE", [target.professional_id]);
-        if (occupiesSchedule(values.status ?? locked.status) && (professionalChanged || !occupiesSchedule(locked.status))) {
+        if (occupiesSchedule(values.status ?? locked.status) &&
+            (scheduleChanged || professionalChanged || confirmingWhatsapp || !occupiesSchedule(locked.status))) {
           const override = await assertCanSchedule(tx, target.professional_id, req);
           await auditScheduleOverride(tx, req, locked.id, override);
         }

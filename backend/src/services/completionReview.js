@@ -49,7 +49,7 @@ export async function auditScheduleOverride(tx, req, appointmentId, override) {
   });
 }
 
-async function requiresIndicator(db, appointment) {
+export async function requiredIndicatorItems(db, appointment) {
   if (appointment.tattoo_project_id) return false;
   const items = await db.all(
     `SELECT ai.id,COALESCE(NULLIF(ai.service_rules_snapshot::jsonb->>'category',''),s.category) AS category,
@@ -68,21 +68,23 @@ async function requiresIndicator(db, appointment) {
   return isPiercing(service?.category, service?.name || appointment.procedure);
 }
 
+export function indicatorReviewIds(required, indicators) {
+  if (!required) return [];
+  const relevant = indicators.filter((row) => row.status === "ativo" &&
+    (!Array.isArray(required) || row.appointment_item_id == null || required.includes(row.appointment_item_id)));
+  return relevant.every((row) => row.result === "aprovado") ? relevant.map((row) => row.id) : [];
+}
+
 export async function reviewIndicator(db, req, appointment) {
   if (appointment.status === "atendido") return;
-  const required = await requiresIndicator(db, appointment);
+  const required = await requiredIndicatorItems(db, appointment);
   if (!required) return;
   const indicators = await db.all(
-    "SELECT id,result,appointment_item_id FROM procedure_chemical_indicators WHERE appointment_id=? AND status='ativo' FOR UPDATE",
+    "SELECT id,result,appointment_item_id,status FROM procedure_chemical_indicators WHERE appointment_id=? AND status='ativo' FOR UPDATE",
     [appointment.id],
   );
-  if (
-    req.body.indicator_confirmed !== true ||
-    !indicators.length ||
-    (Array.isArray(required) &&
-      !indicators.some((row) => required.includes(row.appointment_item_id) || !row.appointment_item_id)) ||
-    indicators.some((row) => row.result !== "aprovado")
-  )
+  const reviewIds = indicatorReviewIds(required, indicators);
+  if (req.body.indicator_confirmed !== true || !reviewIds.length)
     throw new FinancialRuleError(
       "Registre um indicador químico aprovado e confirme a revisão antes de finalizar.",
       409,
@@ -93,6 +95,6 @@ export async function reviewIndicator(db, req, appointment) {
     action: "chemical_indicator_review",
     entityType: "appointment",
     entityId: appointment.id,
-    metadata: { indicators: indicators.map((row) => row.id), professional_id: appointment.professional_id },
+    metadata: { indicators: reviewIds, professional_id: appointment.professional_id },
   });
 }

@@ -240,7 +240,7 @@ function PhotoModal({ indicator, onClose }) {
  */
 export function ChemicalIndicatorPanel({ appointment, canEdit = false,onReviewChange=undefined }) {
   const appointmentId = appointment?.id;
-  const [state, setState] = useState(/** @type {{ appointmentId: any, loading: boolean, error: string, procedures: any[], indicators: any[] }} */ ({ appointmentId, loading: true, error: "", procedures: [], indicators: [] }));
+  const [state, setState] = useState(/** @type {{ appointmentId: any, loading: boolean, error: string, procedures: any[], indicators: any[], reviewIds: number[] }} */ ({ appointmentId, loading: true, error: "", procedures: [], indicators: [], reviewIds: [] }));
   const [registering, setRegistering] = useState(/** @type {any} */ (null));
   const [voiding, setVoiding] = useState(/** @type {any} */ (null));
   const [viewingPhoto, setViewingPhoto] = useState(/** @type {any} */ (null));
@@ -258,16 +258,16 @@ export function ChemicalIndicatorPanel({ appointment, canEdit = false,onReviewCh
     // de atendimento, limpa para não mostrar indicadores de outro cliente.
     setState((current) => current.appointmentId === appointmentId
       ? { ...current, loading: true, error: "" }
-      : { appointmentId, loading: true, error: "", procedures: [], indicators: [] });
+      : { appointmentId, loading: true, error: "", procedures: [], indicators: [], reviewIds: [] });
     const seq = ++requestSeq.current;
     const { payload, error } = await loadJson(`/appointments/${appointmentId}/chemical-indicators`);
     if (currentId.current !== appointmentId || seq !== requestSeq.current) return;
     if (error) {
-      setState({ appointmentId, loading: false, error, procedures: [], indicators: [] });
+      setState({ appointmentId, loading: false, error, procedures: [], indicators: [], reviewIds: [] });
       return;
     }
     const body = asObject(payload);
-    setState({ appointmentId, loading: false, error: "", procedures: asArray(body.procedures), indicators: asArray(body.indicators) });
+    setState({ appointmentId, loading: false, error: "", procedures: asArray(body.procedures), indicators: asArray(body.indicators), reviewIds: asArray(body.review_indicator_ids) });
   }, [appointmentId]);
 
   // `updated_at` muda quando o agendamento é salvo: os itens podem ter mudado.
@@ -278,9 +278,8 @@ export function ChemicalIndicatorPanel({ appointment, canEdit = false,onReviewCh
   }, [load, reloadKey]);
 
   useEffect(()=>{
-    const active=state.indicators.filter(row=>!row.is_voided && row.status!=="anulado");
-    const ready=state.appointmentId===appointmentId && !state.error && !state.loading && active.length && active.every(row=>row.result==="aprovado");
-    onReviewChange?.(ready ? appointmentId+":"+active.map(row=>row.id).join(",") : "");
+    const ready = state.appointmentId === appointmentId && !state.error && !state.loading && state.reviewIds.length;
+    onReviewChange?.(ready ? appointmentId + ":" + state.reviewIds.join(",") : "");
   },[state,appointmentId,onReviewChange]);
 
   if (!appointment) return null;

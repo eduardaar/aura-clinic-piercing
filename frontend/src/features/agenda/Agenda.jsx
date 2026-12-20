@@ -1947,7 +1947,7 @@ export function AppointmentQuickModal({ appointment, options, services, procedur
   const [reviewedId,setReviewedId]=useState(null);
   useEffect(()=>{ if(!appointment) setReviewedId(null); },[appointment]);
   const proceduresToCheck = asArray(form.appointment_items).filter(row=>row.service_id || row.procedure_id);
-  const needsIndicator = (proceduresToCheck.length ? proceduresToCheck : [appointment]).some(row=>{
+  const needsIndicator = !appointment?.tattoo_project_id && (proceduresToCheck.length ? proceduresToCheck : [appointment]).some(row=>{
     const service = safeServices.find(item=>Number(item.id)===Number(row?.service_id));
     const saved = asArray(appointment?.items).find(item=>
       Number(item.service_id || 0)===Number(row?.service_id || 0) &&
@@ -2388,6 +2388,8 @@ export function BookingAdmin({ onBack, initialTab, features = [], onUpgrade }) {
   const [weeklyDays, setWeeklyDays] = useState([]);
   const [readinessMessage, setReadinessMessage] = useState("");
   const [requestError, setRequestError] = useState("");
+  const [requestOverride, setRequestOverride] = useState(null);
+  const [updatingRequest, setUpdatingRequest] = useState(false);
   const [blockForm, setBlockForm] = useState(defaultScheduleBlock());
   const [editingBlockId, setEditingBlockId] = useState(null);
   const [blockModalOpen, setBlockModalOpen] = useState(false);
@@ -2617,7 +2619,25 @@ export function BookingAdmin({ onBack, initialTab, features = [], onUpgrade }) {
   }
 
   async function updateRequest(id, status) {
-    setRequestError(await updateAppointment(id, { status }, refreshAppointments));
+    const canOverride = sessionUser.role === "admin" && status === "confirmado";
+    const requestedOverride = canOverride && requestOverride?.id === id;
+    const reason = requestedOverride ? requestOverride.reason.trim() : "";
+    if (requestedOverride && !reason) return setRequestError("Informe o motivo da liberação administrativa.");
+    setUpdatingRequest(true);
+    try {
+      const error = await updateAppointment(id, {
+        status,
+        ...(reason ? { schedule_override_reason: reason } : {}),
+      }, refreshAppointments);
+      setRequestError(error);
+      if (canOverride && error?.includes("liberação administrativa")) {
+        setRequestOverride({ id, reason });
+      } else if (!error) {
+        setRequestOverride(null);
+      }
+    } finally {
+      setUpdatingRequest(false);
+    }
   }
 
   return (
@@ -2927,8 +2947,12 @@ export function BookingAdmin({ onBack, initialTab, features = [], onUpgrade }) {
                 <div className="time-box"><strong>{item.appointment_time}</strong><span>{formatDate(item.appointment_date)}</span></div>
                 <div><h3>{personName(item)}</h3><p>{requestServiceNames(item)} · {currency.format(item.deposit_value || 0)} de sinal</p><small>{item.professional_name} · {item.whatsapp}</small><br /><StatusBadge status={item.status} />{requestAcknowledgementText(item) && <><br /><small>{requestAcknowledgementText(item)}</small></>}</div>
                 <div className="row-actions">
-                  <Button onClick={() => updateRequest(item.id, "confirmado")}>{item.status === WHATSAPP_PENDING ? "Confirmar após receber WhatsApp" : "Confirmar"}</Button>
-                  <Button variant="secondary" className="danger" onClick={() => updateRequest(item.id, "recusado")}>Recusar</Button>
+                  {sessionUser.role === "admin" && requestOverride?.id === item.id && (
+                    <Input label="Motivo da liberação administrativa" value={requestOverride.reason}
+                      onChange={(reason) => setRequestOverride({ id: item.id, reason })} maxLength={500} required />
+                  )}
+                  <Button disabled={updatingRequest} onClick={() => updateRequest(item.id, "confirmado")}>{item.status === WHATSAPP_PENDING ? "Confirmar após receber WhatsApp" : "Confirmar"}</Button>
+                  <Button disabled={updatingRequest} variant="secondary" className="danger" onClick={() => updateRequest(item.id, "recusado")}>Recusar</Button>
                 </div>
               </article>
             ))}

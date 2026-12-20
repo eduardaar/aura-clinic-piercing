@@ -14,7 +14,7 @@ test("profissional preenche e finaliza retorno passado com antecedência de 60 m
       method: "POST",
       body: {
         name: "Retorno",
-        category: "Retorno",
+        category: "Piercing",
         duration_minutes: 30,
         price: 80,
         deposit_value: 20,
@@ -74,6 +74,13 @@ test("profissional preenche e finaliza retorno passado com antecedência de 60 m
     const created = await api("/appointments", { method: "POST", body });
     assert.equal(created.status, 201, JSON.stringify(created.json));
     const id = created.json.id;
+    const existing = await api("/appointments", { method: "POST", body: { ...body, appointment_time: "11:30" } });
+    const whatsapp = await api("/appointments", { method: "POST", body: { ...body, appointment_time: "12:30" } });
+    assert.equal(existing.status, 201, JSON.stringify(existing.json));
+    assert.equal(whatsapp.status, 201, JSON.stringify(whatsapp.json));
+    await withTenantSchema(clinic.tenant.id, (db) =>
+      db.run("UPDATE appointments SET status='awaiting_whatsapp_confirmation' WHERE id=?", [whatsapp.json.id]),
+    );
     // Simula a passagem do tempo depois de um retorno corretamente agendado.
     await withTenantSchema(clinic.tenant.id, (db) =>
       db.run("UPDATE appointments SET appointment_date=? WHERE id=?", [past, id]),
@@ -117,6 +124,30 @@ test("profissional preenche e finaliza retorno passado com antecedência de 60 m
     assert.equal(audit.reason, override.schedule_override_reason);
     assert.deepEqual(audit.metadata.pending_ids, [id]);
     assert.equal((await createAnother()).status, 409);
+    const move = { appointment_time: "13:30", reason: "Mudança de horário" };
+    const blockedMove = await professionalApi(`/appointments/${existing.json.id}`, { method: "PATCH", body: move });
+    assert.equal(blockedMove.status, 409, JSON.stringify(blockedMove.json));
+    assert.match(blockedMove.json.error, /pendentes/);
+    const blockedConfirmation = await api(`/appointments/${whatsapp.json.id}`, {
+      method: "PATCH",
+      body: { status: "confirmado" },
+    });
+    assert.equal(blockedConfirmation.status, 409, JSON.stringify(blockedConfirmation.json));
+    assert.match(blockedConfirmation.json.error, /liberação administrativa/);
+    const adminMove = await api(`/appointments/${existing.json.id}`, {
+      method: "PATCH",
+      body: { ...move, schedule_override_reason: "Mudança autorizada para este atendimento" },
+    });
+    assert.equal(adminMove.status, 200, JSON.stringify(adminMove.json));
+    await withTenantSchema(clinic.tenant.id, async (db) => {
+      const events = await db.all("SELECT reason,metadata FROM audit_events WHERE action='schedule_override' AND entity_id=?", [
+        String(existing.json.id),
+      ]);
+      assert.deepEqual(events.map((row) => row.metadata.pending_ids), [[id]]);
+      assert.equal(events[0].reason, "Mudança autorizada para este atendimento");
+      const pending = await db.get("SELECT status FROM appointments WHERE id=?", [whatsapp.json.id]);
+      assert.equal(pending.status, "awaiting_whatsapp_confirmation");
+    });
     const other = await api("/professionals", {
       method: "POST",
       body: { name: "Outra profissional", service_ids: [service.json.id] },
@@ -179,15 +210,30 @@ test("profissional preenche e finaliza retorno passado com antecedência de 60 m
       body: { indicator_confirmed: true, payments: [] },
     });
     assert.match(missing.json.error, /indicador químico/);
+    const unrelated = await api(target + "/chemical-indicators", {
+      method: "POST",
+      body: { appointment_item_id: mixed.json.items[0].id, identification: "Indicador anterior do retorno", result: "reprovado" },
+    });
+    assert.equal(unrelated.status, 201, JSON.stringify(unrelated.json));
+    assert.deepEqual(unrelated.json.review_indicator_ids, []);
     const indicator = await api(target + "/chemical-indicators", {
       method: "POST",
       body: { appointment_item_id: mixed.json.items[1].id, identification: "Ciclo QA", result: "aprovado" },
     });
     assert.equal(indicator.status, 201, JSON.stringify(indicator.json));
+    assert.deepEqual(indicator.json.review_indicator_ids, [indicator.json.indicator.id]);
     const bypass = await api(target, { method: "PATCH", body: { status: "atendido" } });
     assert.match(bypass.json.error, /indicador químico/);
     const done = await api(target + "/complete", { method: "POST", body: { indicator_confirmed: true, payments: [] } });
     assert.equal(done.status, 200, JSON.stringify(done.json));
+    const review = await withTenantSchema(clinic.tenant.id, (db) =>
+      db.get("SELECT actor_user_id,created_at,metadata FROM audit_events WHERE action='chemical_indicator_review' AND entity_id=?", [
+        String(mixed.json.id),
+      ]),
+    );
+    assert.ok(review.actor_user_id && review.created_at);
+    assert.equal(review.metadata.professional_id, professional.json.id);
+    assert.deepEqual(review.metadata.indicators, [indicator.json.indicator.id]);
     assert.equal(complete.json.appointment_date, past);
     assert.equal(String(complete.json.appointment_time).slice(0, 5), "10:00");
     assert.equal(Number(complete.json.remaining_value), 0);

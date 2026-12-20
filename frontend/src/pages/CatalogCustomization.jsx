@@ -141,7 +141,7 @@ function CatalogPublicLinks() {
 }
 
 export function CatalogCustomization({ initialSection = "layout", onNavigate }) {
-  const { data, refresh } = useFetch("/catalog-customization");
+  const { data, error: loadError, refresh } = useFetch("/catalog-customization");
   const { data: historyData, refresh: refreshHistory } = useFetch("/catalog-customization/history");
   const [form, setFormState] = useState(defaultCatalogCustomization());
   const [activeSection, setActiveSection] = useState(initialSection);
@@ -248,6 +248,7 @@ export function CatalogCustomization({ initialSection = "layout", onNavigate }) 
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [redo, undo]);
 
+  if (loadError) return <ApiError message={loadError} />;
   if (!data) return <Loading />;
   if (data.error) return <ApiError message={data.error} />;
 
@@ -419,14 +420,14 @@ export function CatalogCustomization({ initialSection = "layout", onNavigate }) 
                     aspectRatio={desktop.join("/")}
                     contextLabel="banner desktop"
                     transform={banner.image_transform}
-                    onChange={(value, asset) => setForm(updateList(form, "banners", index, { image_url: value, alt_text: banner.alt_text || asset?.alt_text || "" }))}
+                    onChange={(value, asset) => setForm(current => updateList(current, "banners", index, { image_url: value, alt_text: current.banners[index]?.alt_text || asset?.alt_text || "" }))}
                     onTransformChange={(image_transform, original_image_url) => setForm(current=>updateList(current, "banners", index, { image_transform, original_image_url, banner_fit:image_transform.fitMode==="contain"?"contain":"cover" }))}
                   />
                   <BannerGuide device="Celular" size={mobile}/>
                   <ImageUploadField label="Imagem mobile opcional" value={banner.mobile_image_url} aspectRatio={mobile.join("/")} contextLabel="banner mobile"
                     transform={banner.mobile_image_transform}
                     onTransformChange={mobile_image_transform=>setForm(current=>updateList(current,"banners",index,{mobile_image_transform}))}
-                    onChange={(value) => setForm(updateList(form, "banners", index, { mobile_image_url: value }))} />
+                    onChange={(value) => setForm(current => updateList(current, "banners", index, { mobile_image_url: value }))} />
                   <div className="form-grid">
                     <Input label="Título" value={banner.title} onChange={(value) => setForm(updateList(form, "banners", index, { title: value }))} />
                     <Input label="Subtítulo" value={banner.subtitle} onChange={(value) => setForm(updateList(form, "banners", index, { subtitle: value }))} />

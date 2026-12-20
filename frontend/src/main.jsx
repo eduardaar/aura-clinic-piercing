@@ -357,6 +357,7 @@ function App() {
     "catalog-categories": { onNavigate: navigate },
     "catalog-campaigns": { onNavigate: navigate },
     "catalog-customization": { initialSection: navigationTarget || "layout" },
+    "catalog-banners": { initialSection: "banners", onNavigate: navigate },
     communications: { initialTab: navigationTarget || "service" },
     "client-center": { onNavigate: navigate, createSignal: quickCreate.page === "client-center" ? quickCreate.signal : 0 },
     sales: { features: planFeatures, onUpgrade: openProfessionalPlan, initialView: navigationTarget || "historico", createSignal: quickCreate.page === "sales" ? quickCreate.signal : 0 },

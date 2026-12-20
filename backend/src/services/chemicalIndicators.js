@@ -17,6 +17,7 @@
 //    que já audita a leitura.
 import { registerPrivateFiles } from "../middleware/upload.js";
 import { recordAudit } from "./audit.js";
+import { indicatorReviewIds, requiredIndicatorItems } from "./completionReview.js";
 import { localDate } from "./utils.js";
 
 export class ChemicalIndicatorError extends Error {
@@ -256,7 +257,7 @@ async function loadAppointment(db, appointmentId, { lock = false } = {}) {
   if (!id) throw new ChemicalIndicatorError("Agendamento não encontrado.", 404, "appointment_not_found");
   const appointment = await db.get(
     `SELECT id, client_id, professional_id, service_id, jewelry_id, jewelry_variant_id, procedure, piercing_region,
-       appointment_date, appointment_time, status
+       appointment_date, appointment_time, status, tattoo_project_id
      FROM appointments WHERE id = ?${lock ? " FOR UPDATE" : ""}`,
     [id]
   );
@@ -267,6 +268,9 @@ async function loadAppointment(db, appointmentId, { lock = false } = {}) {
 /** Payload completo do painel: procedimentos + indicadores (inclui anulados). */
 export async function getAppointmentChemicalIndicators(db, appointmentId, { canViewPhoto = true } = {}) {
   const appointment = await loadAppointment(db, appointmentId);
+  const procedures = await listAppointmentProcedures(db, appointment);
+  const indicators = await listAppointmentIndicators(db, appointment.id, { canViewPhoto });
+  const required = await requiredIndicatorItems(db, appointment);
   return {
     appointment: {
       id: appointment.id,
@@ -274,8 +278,9 @@ export async function getAppointmentChemicalIndicators(db, appointmentId, { canV
       status: appointment.status,
       appointment_date: appointment.appointment_date
     },
-    procedures: await listAppointmentProcedures(db, appointment),
-    indicators: await listAppointmentIndicators(db, appointment.id, { canViewPhoto })
+    procedures,
+    indicators,
+    review_indicator_ids: indicatorReviewIds(required, indicators),
   };
 }
 

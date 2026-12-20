@@ -319,6 +319,12 @@ test("banners com upload, ordem, versão móvel, ativação, exclusão e isolame
     const b={...a,title:"B",sort_order:1};
     assert.equal((await req(base,{method:"PATCH",tenant:context.slug,body:{banners:[a]}})).status,401);
     assert.equal((await req(base,{method:"PATCH",tenant:other.slug,token:context.token,body:{banners:[a]}})).status,403);
+    const user = { name: "Financeiro sem acesso à vitrine", email: `financeiro@${context.slug}.test`, password: "SenhaCatalogoQa123", role: "finance" };
+    assert.equal((await api("/users", { method: "POST", body: user })).status, 201);
+    const finance = await loginTenant(context.slug, user.email, user.password);
+    for (const [path, method] of [[base, "GET"], [base, "PATCH"], [base + "/publish", "POST"]]) {
+      assert.equal((await req(path, { method, tenant: context.slug, token: finance.token })).status, 403);
+    }
     await publish([a,b]);
     const rows=await publicBanners();
     assert.deepEqual(rows.map(row=>row.title),["B","A"]);

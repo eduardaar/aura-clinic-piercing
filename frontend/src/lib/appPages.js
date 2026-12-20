@@ -94,6 +94,11 @@ export const APP_PAGES = Object.freeze([
     component: lazyNamed(() => import("../pages/CatalogCustomization"), "CatalogCustomization")
   },
   {
+    id: "catalog-banners", path: "/app/catalogo/banners", title: "Banners do Catálogo", group: null, menu: false,
+    roleRank: { admin: 9 }, feature: "public_catalog_customization",
+    component: lazyNamed(() => import("../pages/CatalogCustomization"), "CatalogCustomization")
+  },
+  {
     id: "sales", path: "/app/vendas", title: "Vendas", menuTitle: "Vendas", group: "Comercial", icon: ShoppingCart, menu: true, menuRank: 1,
     roleRank: { admin: 10, reception: 6, finance: 7, piercer: 6 }, permission: "sales.view", feature: "basic_catalog",
     component: lazyNamed(() => import("../features/sales/Sales"), "SalesWorkspace")

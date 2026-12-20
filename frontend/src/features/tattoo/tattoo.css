@@ -1,6 +1,8 @@
 @layer telas {
   .tattoo-workspace { min-width: 0; }
   .tattoo-workspace h2 { margin: 0 0 12px; font-size: 1.14rem; }
+  .tattoo-workspace-tabs { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+  .tattoo-workspace-tabs > [role="tablist"] { max-width: 100%; min-width: 0; }
   .tattoo-inline, .tattoo-weekdays { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
   .tattoo-inline > strong { align-self: center; }
   .tattoo-metrics, .tattoo-columns { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr)); }

@@ -1487,7 +1487,7 @@ function PublicCatalogBanner({ banner, banners, activeIndex, layout, style, clas
     >
       <picture className="public-banner__media">
         {banner.mobile_image_url && (
-          <source media="(max-width: 768px)" srcSet={catalogImageUrl(banner.mobile_image_url)} />
+          <source media="(max-width: 767px)" srcSet={catalogImageUrl(banner.mobile_image_url)} />
         )}
         <img
           className="public-banner__image"

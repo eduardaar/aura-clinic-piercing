@@ -79,6 +79,19 @@ describe("ChemicalIndicatorPanel", () => {
     localStorage.clear();
   });
 
+  it("só libera a confirmação com os indicadores aceitos pelo backend para aquela perfuração", async () => {
+    const onReviewChange = vi.fn();
+    routeApi({
+      "GET /appointments/10/chemical-indicators": () => jsonResponse({
+        procedures,
+        indicators: [...indicators, { id: 3, appointment_item_id: 12, status: "ativo", result: "reprovado" }],
+        review_indicator_ids: [1],
+      }),
+    });
+    render(<ChemicalIndicatorPanel appointment={appointment} canEdit onReviewChange={onReviewChange} />);
+    await waitFor(() => expect(onReviewChange).toHaveBeenLastCalledWith("10:1"));
+  });
+
   it("lista os indicadores agrupados por procedimento do atendimento", async () => {
     routeApi();
     render(<ChemicalIndicatorPanel appointment={appointment} canEdit />);

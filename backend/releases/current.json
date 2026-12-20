@@ -1,13 +1,27 @@
 {
-  "id": "2026-12-20-ajustes-visuais-da-agenda",
+  "id": "2026-12-20-anamnese-revisao-e-banners",
   "announcements": [
     {
-      "slug": "agendamentos-simultaneos-lado-a-lado",
-      "title": "Agendamentos simultâneos lado a lado",
-      "summary": "Na visão diária, atendimentos no mesmo horário aparecem em colunas separadas.",
+      "slug": "ficha-de-tatuagem-e-historico",
+      "title": "Ficha de tatuagem com histórico ao lado",
+      "summary": "Use Nova ficha de anamnese para escolher a sessão e iniciar o preenchimento.",
+      "category": "Tatuagem",
+      "content": "As fichas assinadas do cliente ficam em uma coluna ao lado do formulário no computador e no tablet. No celular, a ficha e o histórico são exibidos em uma coluna."
+    },
+    {
+      "slug": "indicador-e-excecao-de-agendamento",
+      "title": "Revisão do indicador e das pendências da agenda",
+      "summary": "O indicador químico é obrigatório na finalização de perfurações.",
       "category": "Agenda",
-      "content": "Cada cartão ocupa o intervalo do atendimento. Ao rolar a agenda no computador, o cabeçalho fixo cobre os cartões que passam por trás dele. No celular, os cartões ficam acessíveis ao toque."
+      "content": "Tatuagem, retorno e outros serviços sem perfuração seguem sem essa confirmação. Ao remarcar ou confirmar uma solicitação com pendência vencida, somente a administração pode justificar a liberação. O motivo fica no histórico e a pendência permanece em aberto."
+    },
+    {
+      "slug": "acesso-direto-aos-banners",
+      "title": "Acesso direto aos banners do catálogo",
+      "summary": "Abra Catálogo → Banners para editar os destaques da vitrine.",
+      "category": "Catálogo",
+      "content": "Confira as dimensões recomendadas para computador e celular junto ao envio da imagem. Use a prévia para revisar cada versão antes de publicar."
     }
   ],
-  "source_digest": "0518dd7fe9cd1cc5f9c6a9b05dd34741d028862192d6b7e6de9daa578e8256d2"
+  "source_digest": "cc18484f3e610e878f504de55dabd396e54727aafe2eb44de64ffc691ede0c2d"
 }

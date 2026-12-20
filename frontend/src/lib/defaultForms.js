@@ -252,7 +252,7 @@ export function nextBookingDates(total = 10) {
 export function defaultServiceForm() {
   return {
     name: "",
-    category: "Piercing",
+    category: "",
     body_area: "",
     description: "",
     pre_service_notes: "",

@@ -183,7 +183,9 @@ function TattooPanels({ professional }) {
     tab === "fichas" ? path("/anamneses", { q: formSearch, offset: String(formOffset) }) : null,
     { refetchInterval: 30000 },
   );
-  const overview = useFetch(tab === "inicio" ? path("/overview") : null, { refetchInterval: 30000 });
+  const overview = useFetch(tab === "inicio" || dialog?.type === "pick-anamnesis" ? path("/overview") : null, {
+    refetchInterval: 30000,
+  });
   const period = buildCalendar([], mode, date);
   const agenda = useFetch(path("/agenda", { from: period.days[0].key, to: period.days.at(-1).key }), {
     refetchInterval: 30_000,
@@ -338,6 +340,7 @@ function TattooPanels({ professional }) {
   }
   const stats = overview.data?.stats;
   const clientProfile = client.data?.client;
+  const openAnamnesisPicker = () => setDialog({ type: "pick-anamnesis" });
 
   return (
     <Tabs value={tab} onValueChange={setPanel}>
@@ -353,13 +356,36 @@ function TattooPanels({ professional }) {
           />
         </Modal>
       )}
-      <Tabs.List aria-label="Área de tatuagem">
-        <Tabs.Trigger value="inicio">Painel</Tabs.Trigger>
-        <Tabs.Trigger value="agenda">Agenda</Tabs.Trigger>
-        <Tabs.Trigger value="clientes">Clientes</Tabs.Trigger>
-        <Tabs.Trigger value="fichas">Ficha de anamnese</Tabs.Trigger>
-        <Tabs.Trigger value="financeiro">Financeiro</Tabs.Trigger>
-      </Tabs.List>
+      <div className="tattoo-workspace-tabs">
+        <Tabs.List aria-label="Área de tatuagem">
+          <Tabs.Trigger value="inicio">Painel</Tabs.Trigger>
+          <Tabs.Trigger value="agenda">Agenda</Tabs.Trigger>
+          <Tabs.Trigger value="clientes">Clientes</Tabs.Trigger>
+          <Tabs.Trigger value="fichas">Ficha de anamnese</Tabs.Trigger>
+          <Tabs.Trigger value="financeiro">Financeiro</Tabs.Trigger>
+        </Tabs.List>
+        <Button variant="secondary" onClick={openAnamnesisPicker}>
+          <FileText size={16} aria-hidden="true" /> Nova ficha de anamnese
+        </Button>
+      </div>
+      {dialog?.type === "pick-anamnesis" && (
+        <Modal open title="Escolher sessão para a ficha" onClose={() => setDialog(null)}>
+          <ResultState query={overview} />
+          {overview.data && (
+            <SessionList
+              items={[...overview.data.today, ...overview.data.upcoming.filter((item) => item.appointment_date > todayKey())]
+                .filter((item) => !CLOSED.has(item.status))}
+              onSelect={(item) =>
+                setDialog({ type: "anamnesis", clientId: item.client_id, appointmentId: item.id })
+              }
+              empty="Nenhuma sessão disponível hoje ou nos próximos dias."
+            />
+          )}
+          <Button variant="secondary" onClick={() => { setDialog(null); setPanel("agenda"); }}>
+            Buscar outra data na agenda
+          </Button>
+        </Modal>
+      )}
 
       <Tabs.Content value="inicio" className="stack">
         <ResultState query={overview} />
@@ -649,8 +675,8 @@ function TattooPanels({ professional }) {
 
       <Tabs.Content value="fichas" className="panel stack">
         <h2>Ficha de anamnese</h2>
-        <p>Para iniciar uma ficha vinculada ou enviar o link, escolha a sessão na agenda.</p>
-        <Button onClick={() => setPanel("agenda")}>Escolher sessão</Button>
+        <p>Para iniciar uma ficha vinculada ou enviar o link, escolha a sessão.</p>
+        <Button onClick={openAnamnesisPicker}>Escolher sessão</Button>
         <Input
           label="Buscar ficha pelo nome do cliente"
           value={formSearch}

@@ -132,7 +132,7 @@ export function ServicesWorkspace() {
     setEditingId(item.id);
     setForm({
       ...defaultServiceForm(), ...item,
-      category: item.category || "Piercing",
+      category: item.category || "",
       body_area: item.body_area || "",
       base_price: item.base_price ?? item.price ?? 0,
       postcare_days: dayList(item.postcare_days) || "7, 15, 30",
@@ -160,6 +160,7 @@ export function ServicesWorkspace() {
   async function save(event) {
     event.preventDefault();
     if (!form.name.trim()) return setError("Informe o nome do tipo de atendimento.");
+    if (!editingId && !form.category) return setError("Selecione a categoria do atendimento.");
     if (Number(form.base_price || 0) < 0 || Number(form.deposit_value || 0) < 0) return setError("Preço e sinal não podem ser negativos.");
     if (Number(form.duration_minutes || 0) <= 0) return setError("Informe uma duração válida.");
     const payloadToSave = { ...servicePresentationPayload(form), inventory_items: form.inventory_items.filter((item) => item.inventory_item_id) };
@@ -229,7 +230,10 @@ export function ServicesWorkspace() {
             ) : null} onSubmit={save}>
         <ValidationSummary errors={error ? [error] : []} />
         <FormSection title="Informações principais" badge="Essencial">
-        <div className="form-grid"><Select label="Categoria" value={form.category} onChange={(category) => setForm({ ...form, category })}>{CATEGORIES.map((item) => (
+        <div className="form-grid"><Select label="Categoria" value={form.category} onChange={(category) => setForm({ ...form, category })} required={!editingId}>
+          <option value="">{editingId ? "Sem categoria" : "Selecione a categoria"}</option>
+          {form.category && !CATEGORIES.includes(form.category) && <option value={form.category}>{form.category}</option>}
+          {CATEGORIES.map((item) => (
                   <option key={item}>{item}</option>))}</Select><Input label="Nome" value={form.name} onChange={(name) => setForm({ ...form, name })} required /><Input label="Região do corpo" value={form.body_area} onChange={(body_area) => setForm({ ...form, body_area })} /><Input type="number" min={Number(form.duration_minutes)%30?0.01:0.5} step={Number(form.duration_minutes)%30?"any":0.5} label="Duração (horas)" value={Number(form.duration_minutes)/60 || ""} onChange={(hours) => setForm({ ...form, duration_minutes: Math.round(Number(hours)*60) })} /><Input type="number" min="0" step="0.01" inputMode="decimal" label="Preço" value={form.base_price} onChange={(base_price) => setForm({ ...form, base_price })} /><Input type="number" min="0" step="0.01" inputMode="decimal" label="Sinal" value={form.deposit_value} onChange={(deposit_value) => setForm({ ...form, deposit_value })} /></div>
         <Textarea label="Descrição completa" value={form.description} onChange={(description) => setForm({ ...form, description })} />
         <small className="field-hint">Aparece na etapa final do agendamento online, em "Sobre o procedimento". O cartão usa a descrição curta abaixo.</small>

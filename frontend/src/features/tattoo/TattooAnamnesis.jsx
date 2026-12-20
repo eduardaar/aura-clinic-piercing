@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { FileText, Share2, ShieldCheck, Tablet } from "lucide-react";
 import { publicApiFetch } from "../../lib/api";
 import { publicLinkForTenant } from "../../lib/publicRoutes";
 import { Modal } from "../../components/common/Crud";
@@ -10,18 +11,18 @@ const questionsPerPage = 7;
 const steps = ["Identificação", "Avaliação de saúde", "Procedimento", "Consentimento", "Assinatura"];
 const personalFields = {
   full_name: "Nome completo",
-  cpf: "CPF",
   birth_date: "Data de nascimento",
-  phone: "Telefone / WhatsApp",
   email: "E-mail",
-  rg: "RG",
-  postal_code: "CEP",
+  phone: "Telefone / WhatsApp",
   address_line: "Logradouro",
   address_number: "Número",
   address_complement: "Complemento",
+  postal_code: "CEP",
   neighborhood: "Bairro",
   city: "Cidade",
   state: "UF",
+  rg: "RG",
+  cpf: "CPF",
   source: "Como nos conheceu?",
   source_detail: "Especifique a origem",
 };
@@ -196,7 +197,7 @@ function FormStep({
   const set = (group, key, value) => setForm((state) => ({ ...state, [group]: { ...state[group], [key]: value } }));
   if (step === 0)
     return (
-      <div className="tattoo-anamnesis-fields">
+      <div className="tattoo-anamnesis-fields tattoo-personal-fields">
         {Object.entries(personalFields)
           .filter(([key]) => key !== "source_detail" || form.personal.source === "Outros")
           .map(([key, label]) =>
@@ -216,6 +217,7 @@ function FormStep({
               <Input
                 key={key}
                 label={label}
+                fieldClassName={key === "address_line" ? "tattoo-address-line" : undefined}
                 type={{ birth_date: "date", phone: "tel", email: "email" }[key] || "text"}
                 inputMode={key === "cpf" || key === "postal_code" ? "numeric" : undefined}
                 max={key === "birth_date" ? today() : undefined}
@@ -572,6 +574,8 @@ export function TattooAnamnesis({
   const [copied, setCopied] = useState(false);
   const [sent, setSent] = useState(false);
   const [history, setHistory] = useState(null);
+  const [clientArchive, setClientArchive] = useState(null);
+  const [archiveUnavailable, setArchiveUnavailable] = useState(false);
   const [item, setItem] = useState(null);
   const [form, setForm] = useState(null);
   const [step, setStep] = useState(0);
@@ -582,6 +586,15 @@ export function TattooAnamnesis({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const received = Boolean(item?.remote_submission);
+  const dirty = Boolean(
+    form &&
+      (JSON.stringify(item.draft) !== JSON.stringify(form) ||
+        (!received && signature.length) ||
+        extra.professional_signature.length ||
+        extra.guardian_signature.length),
+  );
+  const archived = (clientArchive ?? history?.items ?? []).filter((row) => row.signed_at);
+  const pending = (history?.items ?? []).filter((row) => !row.signed_at);
   const select = useCallback((row) => {
     setLink("");
     setExtra({ guardian_signature: [], professional_signature: [] });
@@ -617,6 +630,23 @@ export function TattooAnamnesis({
     };
   }, [historyPath, base, initialId, remote, select]);
 
+  useEffect(() => {
+    if (remote || !appointmentId) return;
+    let mounted = true;
+    requestRef.current(base, "GET")
+      .then(({ items }) => {
+        if (!mounted) return;
+        setClientArchive(items);
+        setArchiveUnavailable(false);
+      })
+      .catch(() => {
+        if (mounted) setArchiveUnavailable(true);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [base, appointmentId, remote, item?.signed_at]);
+
   const focusKey = item && !item.signed_at ? `${item.id}-${step}-${healthPage}` : null;
   useEffect(() => {
     if (focusKey) headings.current?.focus();
@@ -639,6 +669,7 @@ export function TattooAnamnesis({
   }
 
   function open(id) {
+    if (dirty && !window.confirm("Sair da ficha e descartar as alterações não salvas?")) return;
     return run(async () => select((await request(`${base}/${id}`, "GET")).item));
   }
 
@@ -712,6 +743,12 @@ export function TattooAnamnesis({
             : await request(`${base}/${item.id}`, "PATCH", body);
       setItem(result.item);
       setForm(sign ? null : result.item.draft);
+      if (sign) {
+        setHistory((current) => ({
+          ...current,
+          items: [result.item, ...current.items.filter((row) => row.id !== result.item.id)],
+        }));
+      }
       if (advance) {
         if (step === 1 && (healthPage + 1) * questionsPerPage < form.answers.length) setHealthPage(healthPage + 1);
         else setStep(step + 1);
@@ -759,182 +796,219 @@ export function TattooAnamnesis({
     <Container
       open
       title="Anamnese do Cliente"
+      subtitle={!remote && history ? [history.establishment, history.professional].filter(Boolean).join(" · ") : undefined}
       size="workspace"
       confirmClose={Boolean(form)}
-      dirty={Boolean(
-        form &&
-          (JSON.stringify(item.draft) !== JSON.stringify(form) ||
-            (!received && signature.length) ||
-            extra.professional_signature.length ||
-            extra.guardian_signature.length),
-      )}
+      dirty={dirty}
       onClose={() => {
         if (!busy) onClose();
       }}
     >
-      <div className="tattoo-anamnesis stack">
-        {remote && history && (
-          <p>
-            {history.establishment} · {history.professional}
-          </p>
-        )}
-        {!remote && !item && history && (
-          <>
-            {appointmentId && (
+      <div className={`tattoo-anamnesis${remote ? "" : " tattoo-anamnesis-studio"}`}>
+        <div className="tattoo-anamnesis-main stack">
+          {remote && history && (
+            <p>
+              {history.establishment} · {history.professional}
+            </p>
+          )}
+          {!remote && !item && history && (
+            <>
+              {appointmentId && (
+                <section className="tattoo-anamnesis-modes" aria-label="Preenchimento da ficha">
+                  <div className="tattoo-anamnesis-mode-options">
+                    <Button variant="secondary" disabled={busy} onClick={create}>
+                      <Tablet size={16} aria-hidden="true" /> Preenchimento no estúdio
+                    </Button>
+                    <Button variant="secondary" disabled={busy} onClick={makeLink}>
+                      <Share2 size={16} aria-hidden="true" /> Compartilhar link para o cliente
+                    </Button>
+                  </div>
+                  <small>Uso único por 24 horas. Gerar outro link ou salvar no estúdio invalida o anterior.</small>
+                  {link && (
+                    <label>
+                      {copied ? "Link copiado" : "Copie o link"}
+                      <input readOnly value={link} onFocus={(event) => event.target.select()} />
+                    </label>
+                  )}
+                </section>
+              )}
               <div className="tattoo-anamnesis-actions">
-                <Button disabled={busy} onClick={create}>
-                  Preenchimento no estúdio
-                </Button>
-                <Button variant="secondary" disabled={busy} onClick={makeLink}>
-                  Compartilhar link para o cliente
-                </Button>
-                <small>Uso único por 24 horas. Gerar outro link ou salvar no estúdio invalida o anterior.</small>
-                {link && (
-                  <label>
-                    {copied ? "Link copiado" : "Copie o link"}
-                    <input readOnly value={link} onFocus={(event) => event.target.select()} />
-                  </label>
+                <h2>Histórico de fichas</h2>
+                {!appointmentId && (
+                  <Button disabled={busy} onClick={create}>
+                    Nova versão avulsa
+                  </Button>
                 )}
               </div>
-            )}
-            <div className="tattoo-anamnesis-actions">
-              <h2>Histórico de fichas</h2>
-              {!appointmentId && (
-                <Button disabled={busy} onClick={create}>
-                  Nova versão avulsa
+              {pending.length ? (
+                <ul className="tattoo-list" aria-label="Fichas">
+                  {pending.map((row) => (
+                    <li key={row.id}>
+                      <div>
+                        <strong>Versão {row.version}</strong>
+                        <div>
+                          {row.received ? "Recebida · aguarda conferência" : "Pendente"} ·{" "}
+                          {dateTime.format(new Date(row.updated_at))}
+                          {row.appointment_id ? ` · Sessão #${row.appointment_id}` : ""}
+                        </div>
+                      </div>
+                      <Button variant="secondary" disabled={busy} onClick={() => open(row.id)}>
+                        Continuar
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="field-hint">Nenhuma ficha pendente para {appointmentId ? "esta sessão" : "este cliente"}.</p>
+              )}
+            </>
+          )}
+          {!item && !history && !error && <p role="status">Carregando anamnese…</p>}
+          {item?.signed_at && (
+            <>
+              <Button variant="secondary" onClick={backToHistory}>
+                Voltar ao histórico
+              </Button>
+              <SignedForm key={item.id} item={item} getPdf={() => getPdf(`${base}/${item.id}/pdf`)} />
+            </>
+          )}
+          {form && (
+            <section className="tattoo-anamnesis-sheet stack">
+              {!remote && (
+                <div className="tattoo-anamnesis-document-title">
+                  <span>{history.establishment}</span>
+                  <p>Ficha de anamnese · Tatuagem</p>
+                </div>
+              )}
+              <div className="tattoo-anamnesis-progress" aria-label={`Etapa ${step + 1} de 5`}>
+                {steps.map((label, index) => (
+                  <span key={label} aria-current={step === index ? "step" : undefined} title={label}>
+                    {index + 1}
+                    <small>{label}</small>
+                  </span>
+                ))}
+              </div>
+              <h2 className="tattoo-anamnesis-section-title" ref={headings} tabIndex={-1}>
+                {steps[step]}
+              </h2>
+              {received && (
+                <Button variant="secondary" disabled={busy} onClick={returnForCorrection}>
+                  Solicitar novo preenchimento
                 </Button>
               )}
+              {received && (
+                <p>
+                  Ficha recebida em {dateTime.format(new Date(item.remote_submission.signed_at))}. Confira as respostas
+                  antes de assinar.
+                </p>
+              )}
+              {step > 0 && form.answers.some((row) => row.answer) && (
+                <div role="alert" className="tattoo-risk">
+                  <strong>Atenção antes do procedimento</strong>
+                  <p>
+                    {form.answers
+                      .filter((row) => row.answer)
+                      .map((row) => row.label)
+                      .join(" · ")}
+                  </p>
+                  Revise com o profissional os cuidados necessários.
+                </div>
+              )}
+              <fieldset className="tattoo-step" disabled={received && step < 4}>
+                <FormStep
+                  remote={remote}
+                  received={received}
+                  step={step}
+                  form={form}
+                  setForm={setForm}
+                  template={history.template}
+                  professional={history.professional}
+                  extra={extra}
+                  setExtra={setExtra}
+                  signature={signature}
+                  setSignature={setSignature}
+                  confirmed={confirmed}
+                  setConfirmed={setConfirmed}
+                  healthPage={healthPage}
+                />
+              </fieldset>
+              <div className="tattoo-anamnesis-actions">
+                <Button
+                  variant="secondary"
+                  disabled={busy || (remote && !step)}
+                  onClick={() => {
+                    if (!step) {
+                      backToHistory();
+                      return;
+                    }
+                    setError("");
+                    if (step === 1 && healthPage > 0) setHealthPage(healthPage - 1);
+                    else {
+                      if (step === 4) {
+                        if (!received) setSignature([]);
+                        setConfirmed(false);
+                        setExtra({ professional_signature: [], guardian_signature: [] });
+                      }
+                      setStep(step - 1);
+                    }
+                  }}
+                >
+                  {step ? "Voltar" : "Histórico"}
+                </Button>
+                {!remote && !received && (
+                  <Button variant="secondary" disabled={busy} onClick={() => save()}>
+                    Salvar rascunho
+                  </Button>
+                )}
+                {step < 4 ? (
+                  <Button disabled={busy} onClick={() => save({ advance: true })}>
+                    Avançar
+                  </Button>
+                ) : (
+                  <Button disabled={busy || !confirmed} onClick={() => save({ sign: true })}>
+                    {remote ? "Assinar e enviar" : "Assinar e finalizar"}
+                  </Button>
+                )}
+              </div>
+            </section>
+          )}
+          {error && (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
+        {!remote && history && (
+          <aside className="tattoo-anamnesis-archive" aria-label="Fichas arquivadas">
+            <div className="tattoo-anamnesis-archive-heading">
+              <h2>Fichas arquivadas ({archived.length})</h2>
+              <ShieldCheck size={18} aria-hidden="true" />
             </div>
-            {history.items.length ? (
-              <ul className="tattoo-list" aria-label="Fichas">
-                {history.items.map((row) => (
+            {archiveUnavailable && <p role="status">Não foi possível carregar todo o histórico do cliente.</p>}
+            {archived.length ? (
+              <ul>
+                {archived.map((row) => (
                   <li key={row.id}>
-                    <div>
+                    <div className="tattoo-anamnesis-archive-heading">
                       <strong>Versão {row.version}</strong>
-                      <div>
-                        {row.signed_at ? "Assinada" : row.received ? "Recebida · aguarda conferência" : "Pendente"} ·{" "}
-                        {dateTime.format(new Date(row.signed_at || row.updated_at))}
-                        {row.appointment_id ? ` · Sessão #${row.appointment_id}` : ""}
-                      </div>
+                      <span>Assinada</span>
                     </div>
-                    <Button variant="secondary" disabled={busy} onClick={() => open(row.id)}>
-                      {row.signed_at ? "Consultar" : "Continuar"}
+                    <small>{dateTime.format(new Date(row.signed_at))}</small>
+                    <small>{row.appointment_id ? `Sessão #${row.appointment_id}` : "Ficha avulsa"}</small>
+                    <Button
+                      variant="ghost"
+                      disabled={busy || row.id === item?.id}
+                      onClick={() => open(row.id)}
+                    >
+                      <FileText size={14} aria-hidden="true" /> Consultar
                     </Button>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p>Nenhuma ficha para {appointmentId ? "esta sessão" : "este cliente"}.</p>
+              <p className="field-hint">Nenhuma ficha assinada.</p>
             )}
-          </>
-        )}
-        {!item && !history && !error && <p role="status">Carregando anamnese…</p>}
-        {item?.signed_at && (
-          <>
-            <Button variant="secondary" onClick={backToHistory}>
-              Voltar ao histórico
-            </Button>
-            <SignedForm key={item.id} item={item} getPdf={() => getPdf(`${base}/${item.id}/pdf`)} />
-          </>
-        )}
-        {form && (
-          <>
-            <div className="tattoo-anamnesis-progress" aria-label={`Etapa ${step + 1} de 5`}>
-              {steps.map((label, index) => (
-                <span key={label} aria-current={step === index ? "step" : undefined} title={label}>
-                  {index + 1}
-                  <small>{label}</small>
-                </span>
-              ))}
-            </div>
-            <h2 ref={headings} tabIndex={-1}>
-              {steps[step]}
-            </h2>
-            {received && (
-              <Button variant="secondary" disabled={busy} onClick={returnForCorrection}>
-                Solicitar novo preenchimento
-              </Button>
-            )}
-            {received && (
-              <p>
-                Ficha recebida em {dateTime.format(new Date(item.remote_submission.signed_at))}. Confira as respostas
-                antes de assinar.
-              </p>
-            )}
-            {step > 0 && form.answers.some((row) => row.answer) && (
-              <div role="alert" className="tattoo-risk">
-                <strong>Atenção antes do procedimento</strong>
-                <p>
-                  {form.answers
-                    .filter((row) => row.answer)
-                    .map((row) => row.label)
-                    .join(" · ")}
-                </p>
-                Revise com o profissional os cuidados necessários.
-              </div>
-            )}
-            <fieldset className="tattoo-step" disabled={received && step < 4}>
-              <FormStep
-                remote={remote}
-                received={received}
-                step={step}
-                form={form}
-                setForm={setForm}
-                template={history.template}
-                professional={history.professional}
-                extra={extra}
-                setExtra={setExtra}
-                signature={signature}
-                setSignature={setSignature}
-                confirmed={confirmed}
-                setConfirmed={setConfirmed}
-                healthPage={healthPage}
-              />
-            </fieldset>
-            <div className="tattoo-anamnesis-actions">
-              <Button
-                variant="secondary"
-                disabled={busy || (remote && !step)}
-                onClick={() => {
-                  if (!step) {
-                    backToHistory();
-                    return;
-                  }
-                  setError("");
-                  if (step === 1 && healthPage > 0) setHealthPage(healthPage - 1);
-                  else {
-                    if (step === 4) {
-                      if (!received) setSignature([]);
-                      setConfirmed(false);
-                      setExtra({ professional_signature: [], guardian_signature: [] });
-                    }
-                    setStep(step - 1);
-                  }
-                }}
-              >
-                {step ? "Voltar" : "Histórico"}
-              </Button>
-              {!remote && !received && (
-                <Button variant="secondary" disabled={busy} onClick={() => save()}>
-                  Salvar rascunho
-                </Button>
-              )}
-              {step < 4 ? (
-                <Button disabled={busy} onClick={() => save({ advance: true })}>
-                  Avançar
-                </Button>
-              ) : (
-                <Button disabled={busy || !confirmed} onClick={() => save({ sign: true })}>
-                  {remote ? "Assinar e enviar" : "Assinar e finalizar"}
-                </Button>
-              )}
-            </div>
-          </>
-        )}
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
+          </aside>
         )}
       </div>
     </Container>
