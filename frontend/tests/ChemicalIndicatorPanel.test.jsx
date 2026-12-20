@@ -125,7 +125,7 @@ describe("ChemicalIndicatorPanel", () => {
 
     const septo = await screen.findByRole("article", { name: "Procedimento Septo · Nariz" });
     await user.click(within(septo).getByRole("button", { name: "Registrar indicador" }));
-    const dialog = await screen.findByRole("dialog", { name: "Registrar indicador químico" });
+    const dialog = await screen.findByRole("dialog", { name: "Registrar indicador de biossegurança" });
 
     expect(within(dialog).getByLabelText("Data")).toHaveValue(localDateValue(new Date()));
     await user.click(within(dialog).getByRole("combobox", { name: "Tipo do indicador" }));
@@ -172,7 +172,7 @@ describe("ChemicalIndicatorPanel", () => {
     render(<ChemicalIndicatorPanel appointment={appointment} canEdit />);
     const septo = await screen.findByRole("article", { name: "Procedimento Septo · Nariz" });
     await user.click(within(septo).getByRole("button", { name: "Registrar indicador" }));
-    const dialog = await screen.findByRole("dialog", { name: "Registrar indicador químico" });
+    const dialog = await screen.findByRole("dialog", { name: "Registrar indicador de biossegurança" });
 
     await user.click(within(dialog).getByRole("combobox", { name: "Tipo do indicador" }));
     await user.click(await screen.findByRole("option", { name: "Outro" }));
@@ -189,7 +189,7 @@ describe("ChemicalIndicatorPanel", () => {
     render(<ChemicalIndicatorPanel appointment={appointment} canEdit />);
     const helix = await screen.findByRole("article", { name: "Procedimento Hélix · Orelha esquerda" });
     await user.click(within(helix).getByRole("button", { name: "Registrar indicador" }));
-    const dialog = await screen.findByRole("dialog", { name: "Registrar indicador químico" });
+    const dialog = await screen.findByRole("dialog", { name: "Registrar indicador de biossegurança" });
 
     // Marca, data, resultado e observações sozinhos não identificam a etiqueta.
     await user.type(within(dialog).getByLabelText("Marca"), "Cristófoli");
@@ -209,7 +209,7 @@ describe("ChemicalIndicatorPanel", () => {
     render(<ChemicalIndicatorPanel appointment={appointment} canEdit />);
     const helix = await screen.findByRole("article", { name: "Procedimento Hélix · Orelha esquerda" });
     await user.click(within(helix).getByRole("button", { name: "Registrar indicador" }));
-    const dialog = await screen.findByRole("dialog", { name: "Registrar indicador químico" });
+    const dialog = await screen.findByRole("dialog", { name: "Registrar indicador de biossegurança" });
     await user.type(within(dialog).getByLabelText("Lote"), "L1");
     await user.click(within(dialog).getByRole("button", { name: "Registrar indicador" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Atendimento cancelado.");
@@ -268,7 +268,7 @@ describe("ChemicalIndicatorPanel", () => {
     render(<ChemicalIndicatorPanel appointment={{ ...appointment, procedure: "Lóbulo", piercing_region: "Orelha" }} canEdit />);
     const card = await screen.findByRole("article", { name: "Procedimento Lóbulo · Orelha" });
     await user.click(within(card).getByRole("button", { name: "Registrar indicador" }));
-    const dialog = await screen.findByRole("dialog", { name: "Registrar indicador químico" });
+    const dialog = await screen.findByRole("dialog", { name: "Registrar indicador de biossegurança" });
     await user.type(within(dialog).getByLabelText("Identificação/ciclo"), "Ciclo 9");
     await user.click(within(dialog).getByRole("button", { name: "Registrar indicador" }));
     await waitFor(() => expect(postCalls()).toHaveLength(1));
@@ -332,7 +332,7 @@ describe("ChemicalIndicatorPanel", () => {
     render(<ChemicalIndicatorPanel appointment={appointment} canEdit />);
     const helix = await screen.findByRole("article", { name: "Procedimento Hélix · Orelha esquerda" });
     await user.click(within(helix).getByRole("button", { name: "Registrar indicador" }));
-    const dialog = await screen.findByRole("dialog", { name: "Registrar indicador químico" });
+    const dialog = await screen.findByRole("dialog", { name: "Registrar indicador de biossegurança" });
     const dateInput = within(dialog).getByLabelText("Data");
     const today = localDateValue(new Date());
     expect(dateInput).toHaveAttribute("max", today);
@@ -429,7 +429,7 @@ describe("ChemicalIndicatorHistory", () => {
   it("pelo atendimento usa a rota do agendamento e mostra o vazio", async () => {
     apiFetch.mockResolvedValue(jsonResponse({ procedures, indicators: [] }));
     render(<ChemicalIndicatorHistory appointmentId={10} compact />);
-    expect(await screen.findByText("Nenhum indicador químico registrado.")).toBeInTheDocument();
+    expect(await screen.findByText("Nenhum indicador de biossegurança registrado.")).toBeInTheDocument();
     expect(apiFetch).toHaveBeenCalledWith("/appointments/10/chemical-indicators");
   });
 

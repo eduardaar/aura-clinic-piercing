@@ -102,14 +102,16 @@ export const appointmentCreateSchema = z
 // ---------- Serviços ----------
 export const serviceCreateSchema = z
   .object({
-    name: nonEmptyString("Nome do serviço")
+    name: nonEmptyString("Nome do serviço"),
+    is_perforation: z.boolean().nullable().optional()
   })
   .passthrough();
 
 // No PATCH o handler faz fallback para os valores atuais; validamos só o tipo.
 export const serviceUpdateSchema = z
   .object({
-    name: z.string().optional()
+    name: z.string().optional(),
+    is_perforation: z.boolean().nullable().optional()
   })
   .passthrough();
 

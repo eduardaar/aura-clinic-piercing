@@ -167,6 +167,7 @@ export function groupIndicatorsByProcedure(procedures, indicators, appointment =
 
 function emptyForm() {
   return {
+    indicator_kind: "chemical",
     type_choice: "",
     type_other: "",
     indicator_brand: "",
@@ -192,6 +193,7 @@ function IndicatorFacts({ indicator, onOpenPhoto }) {
   return (
     <>
       <dl className="chem-facts">
+        <div><dt>Classificação</dt><dd>{indicator.indicator_kind === "biological" ? "Biológico" : "Químico"}</dd></div>
         <div><dt>Tipo</dt><dd>{indicator?.indicator_type || "Não informado"}</dd></div>
         <div><dt>Marca</dt><dd>{indicator?.indicator_brand || "Não informada"}</dd></div>
         <div><dt>Lote</dt><dd>{indicator?.indicator_lot || "Não informado"}</dd></div>
@@ -293,7 +295,7 @@ export function ChemicalIndicatorPanel({ appointment, canEdit = false,onReviewCh
     // de registro e anulação); nada daqui fica pendente no modal do agendamento.
     <section className="soft-card stack chem-panel" aria-labelledby={`chem-panel-${appointmentId || "novo"}`} data-modal-ignore-dirty="">
       <div className="section-inline-header">
-        <strong id={`chem-panel-${appointmentId || "novo"}`}><FlaskConical size={17} aria-hidden="true" /> Indicador químico por procedimento</strong>
+        <strong id={`chem-panel-${appointmentId || "novo"}`}><FlaskConical size={17} aria-hidden="true" /> Indicadores de biossegurança</strong>
         <small>Etiqueta da esterilização de cada procedimento</small>
       </div>
       {!appointmentId ? (
@@ -371,9 +373,9 @@ export function ChemicalIndicatorPanel({ appointment, canEdit = false,onReviewCh
         appointmentId={appointmentId}
         group={registering}
         onClose={() => setRegistering(null)}
-        onSaved={async () => {
+        onSaved={async ({ indicator }) => {
           setRegistering(null);
-          setNotice("Indicador químico registrado.");
+          setNotice(indicator?.indicator_kind === "biological" ? "Indicador biológico registrado." : "Indicador químico registrado.");
           await load();
         }}
       />
@@ -464,6 +466,7 @@ function RegisterIndicatorModal({ appointmentId, group, onClose, onSaved }) {
     if (group?.itemId != null) body.append("appointment_item_id", String(group.itemId));
     else body.append("procedure_name", text(group?.procedure?.procedure_name || group?.procedure?.service_name || group?.procedure?.procedure) || "Atendimento");
     const fields = {
+      indicator_kind: form.indicator_kind,
       indicator_type: type,
       indicator_brand: text(form.indicator_brand),
       indicator_lot: text(form.indicator_lot),
@@ -494,7 +497,7 @@ function RegisterIndicatorModal({ appointmentId, group, onClose, onSaved }) {
       const response = await apiFetch(`/appointments/${appointmentId}/chemical-indicators`, { method: "POST", body });
       const payload = await readJson(response);
       if (!response?.ok) {
-        setError(payload.error || "Não foi possível registrar o indicador químico.");
+        setError(payload.error || "Não foi possível registrar o indicador.");
         return;
       }
       await onSaved?.(payload);
@@ -510,7 +513,7 @@ function RegisterIndicatorModal({ appointmentId, group, onClose, onSaved }) {
   return (
     <Modal
       open={open}
-      title="Registrar indicador químico"
+      title="Registrar indicador de biossegurança"
       subtitle={group ? procedureLabel(group.procedure) : ""}
       onClose={onClose}
       formId={formId}
@@ -525,13 +528,18 @@ function RegisterIndicatorModal({ appointmentId, group, onClose, onSaved }) {
         <form id={formId} className="stack chem-form" onSubmit={submit} noValidate>
           <p className="chem-muted">Preencha o que estiver na etiqueta. Basta um dado: tipo, lote, identificação/ciclo ou foto.</p>
           <div className="form-grid">
+            <Select label="Classificação do indicador" value={form.indicator_kind} onChange={(indicator_kind) =>
+              setForm((current) => ({ ...current, indicator_kind, type_choice: "", type_other: "" }))}>
+              <option value="chemical">Químico</option>
+              <option value="biological">Biológico</option>
+            </Select>
             <Select label="Tipo do indicador" value={form.type_choice} onChange={set("type_choice")}>
               <option value="">Não informado</option>
-              {INDICATOR_TYPE_SUGGESTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
+              {form.indicator_kind === "chemical" && INDICATOR_TYPE_SUGGESTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
               <option value={OTHER_TYPE}>Outro</option>
             </Select>
             {form.type_choice === OTHER_TYPE && (
-              <Input label="Qual tipo?" value={form.type_other} onChange={set("type_other")} maxLength={120} placeholder="Ex.: Classe 2 — Bowie-Dick" />
+              <Input label="Qual tipo?" value={form.type_other} onChange={set("type_other")} maxLength={120} />
             )}
             <Input label="Marca" value={form.indicator_brand} onChange={set("indicator_brand")} maxLength={120} />
             <Input label="Lote" value={form.indicator_lot} onChange={set("indicator_lot")} maxLength={120} />
@@ -727,7 +735,7 @@ export function ChemicalIndicatorHistory({ clientId, appointmentId, compact = fa
         <p className="chem-history-client"><span>Cliente</span><strong>{clientName}</strong></p>
       )}
       {!groups.length ? (
-        <p className="empty-state">Nenhum indicador químico registrado.</p>
+        <p className="empty-state">Nenhum indicador de biossegurança registrado.</p>
       ) : (
         <ol className="chem-history-dates">
           {groups.map((day) => (
@@ -749,7 +757,7 @@ export function ChemicalIndicatorHistory({ clientId, appointmentId, compact = fa
                           <li key={indicator?.id ?? index} className={`chem-history-indicator${voided ? " is-voided" : ""}`}>
                             <dl className="chem-history-chain">
                               <div>
-                                <dt>Indicador</dt>
+                                <dt>{indicator.indicator_kind === "biological" ? "Indicador biológico" : "Indicador químico"}</dt>
                                 <dd>
                                   {[indicator?.indicator_type, indicator?.indicator_brand].filter(Boolean).join(" · ") || "Tipo não informado"}
                                   {" "}

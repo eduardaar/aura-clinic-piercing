@@ -35,6 +35,7 @@ export function resolveServiceRules(service = {}, variation = null) {
   return {
     service_id: optionalInteger(service.id, { min: 1 }),
     procedure_id: optionalInteger(variation?.id, { min: 1 }),
+    is_perforation: service.is_perforation ?? null,
     minimum_age_years: optionalInteger(inherited(service, variation, "minimum_age_years"), { min: 0, max: 120 }),
     requires_guardian: booleanValue(inherited(service, variation, "requires_guardian"), false),
     requires_signed_term: booleanValue(inherited(service, variation, "requires_signed_term"), false),

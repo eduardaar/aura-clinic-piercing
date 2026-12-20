@@ -1,4 +1,4 @@
-import { isPiercing } from "../../../../backend/src/config/procedureType.js";
+import { isPerforation } from "../../../../backend/src/config/procedureType.js";
 // Feature extraída de main.jsx durante a modularização. Comportamento preservado.
 import "./review.css";
 import { elegantProductName } from "../catalog/catalogUtils";
@@ -1954,13 +1954,13 @@ export function AppointmentQuickModal({ appointment, options, services, procedur
       Number(item.procedure_id || 0)===Number(row?.procedure_id || 0)
     );
     const procedure = asArray(procedures).find(item=>Number(item.id)===Number(row?.procedure_id));
-    const parent = safeServices.find(item=>item.id===procedure?.service_id);
-    const category = saved?.service_rules_snapshot?.category || saved?.service_category || service?.category || parent?.category || row?.service_category;
-    return isPiercing(category,service?.name || parent?.name || saved?.service_name || procedure?.name || appointment?.procedure);
+    const parent = safeServices.find(item=>Number(item.id)===Number(procedure?.service_id));
+    const name = service?.name || parent?.name || saved?.service_name || procedure?.name || appointment?.procedure;
+    return isPerforation(name, saved?.service_rules_snapshot?.is_perforation ?? service?.is_perforation ?? parent?.is_perforation);
   });
   const confirmedReview=Boolean(appointment && reviewKey && reviewedId===reviewKey);
   async function completeAppointment() {
-    if(needsIndicator && !attended && !confirmedReview) return setError("Confirme a revisão do indicador químico.");
+    if(needsIndicator && !attended && !confirmedReview) return setError("Registre e confirme os indicadores químico e biológico aprovados.");
     if (completing) return;
     if (materialConsumption === undefined) return setError(
         "Aguarde a conferência dos materiais do atendimento. Se houver falha de conexão, tente novamente.",
@@ -2175,7 +2175,7 @@ export function AppointmentQuickModal({ appointment, options, services, procedur
             {/* Fora da condição acima: o indicador químico continua visível e
                 registrável depois que o atendimento é finalizado. */}
             <ChemicalIndicatorPanel onReviewChange={setReviewKey} appointment={appointment} canEdit={can(currentUser, "clinical_files.edit")} />
-            {needsIndicator && !attended && <Checkbox disabled={!reviewKey} checked={confirmedReview} onChange={value=>setReviewedId(value?reviewKey:null)} label="Revisei e confirmo o indicador químico aprovado deste atendimento."/>}
+            {needsIndicator && !attended && <Checkbox disabled={!reviewKey} checked={confirmedReview} onChange={value=>setReviewedId(value?reviewKey:null)} label="Revisei e confirmo os indicadores químico e biológico aprovados deste atendimento."/>}
           </div>
           <section className="soft-card stack" aria-label="Conferência financeira">
             <div className="section-inline-header">

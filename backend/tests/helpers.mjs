@@ -104,11 +104,14 @@ export async function requestWithClinicalFixture(path,options={}) {
   const panel="/appointments/"+close[1]+"/chemical-indicators";
   const access={token:options.token,tenant:options.tenant};
   const current=await req(panel,access);
-  if(current.status===200 && !current.json.indicators.some(i=>!i.is_voided)){
-    await req(panel,{...access,method:"POST",body:{
-      appointment_item_id:current.json.procedures[0]?.appointment_item_id,
-      identification:"Ciclo de teste",result:"aprovado"
-    }});
+  if(current.status===200 && current.json.requires_indicators){
+    const activeKinds = new Set(current.json.indicators.filter((indicator) => !indicator.is_voided).map((indicator) => indicator.indicator_kind));
+    for (const indicator_kind of ["chemical", "biological"]) {
+      if (!activeKinds.has(indicator_kind)) await req(panel,{...access,method:"POST",body:{
+        appointment_item_id:current.json.procedures[0]?.appointment_item_id,
+        indicator_kind, identification:"Ciclo de teste",result:"aprovado"
+      }});
+    }
   }
   return req(path,{...options,body:{...options.body,indicator_confirmed:true}});
 }

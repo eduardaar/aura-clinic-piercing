@@ -393,17 +393,31 @@ test("Interface e API em banco temporário", { timeout: 90_000 }, async () => {
         status: "confirmado",
       });
       await page.goto(host + "/app/agenda?t=" + clinic.slug + "&appointment=" + piercingAppointment.id);
-      const review = page.getByRole("checkbox", { name: /Revisei e confirmo o indicador/ });
+      const review = page.getByRole("checkbox", { name: /Revisei e confirmo os indicadores/ });
       await review.waitFor();
       assert.equal(await review.isDisabled(), true);
       await click("Registrar indicador");
-      const indicatorDialog = page.getByRole("dialog", { name: "Registrar indicador químico" });
+      const indicatorDialog = page.getByRole("dialog", { name: "Registrar indicador de biossegurança" });
       await indicatorDialog.getByLabel("Identificação/ciclo").fill("Ciclo de esterilização QA");
       await indicatorDialog.getByRole("combobox", { name: "Resultado" }).click();
       await page.getByRole("option", { name: "Aprovado", exact: true }).click();
       await indicatorDialog.getByRole("button", { name: "Registrar indicador", exact: true }).click();
       await indicatorDialog.waitFor({ state: "hidden" });
+      await page.getByText("Indicador químico registrado.", { exact: true }).waitFor();
+      assert.equal(await review.isDisabled(), true);
+      await click("Registrar indicador");
+      await indicatorDialog.getByRole("combobox", { name: "Classificação do indicador" }).click();
+      await page.getByRole("option", { name: "Biológico", exact: true }).click();
+      await indicatorDialog.getByLabel("Identificação/ciclo").fill("Registro biológico QA");
+      await indicatorDialog.getByRole("combobox", { name: "Resultado" }).click();
+      await page.getByRole("option", { name: "Aprovado", exact: true }).click();
+      await indicatorDialog.getByRole("button", { name: "Registrar indicador", exact: true }).click();
+      await indicatorDialog.waitFor({ state: "hidden" });
       await review.click();
+      if (process.env.QA_SCREENSHOTS) {
+        await review.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: process.env.QA_SCREENSHOTS + "/indicadores-perfuracao.png" });
+      }
       const completed = page.waitForResponse((response) =>
         response.request().method() === "POST" && response.url().endsWith(`/appointments/${piercingAppointment.id}/complete`),
       );
@@ -412,7 +426,7 @@ test("Interface e API em banco temporário", { timeout: 90_000 }, async () => {
       const [closed] = await api(`/appointments?id=${piercingAppointment.id}`);
       assert.equal(closed.status, "atendido");
       assert.deepEqual(errors, []);
-      console.log("Indicador de perfuração registrado, confirmado e finalizado pela interface");
+      console.log("Indicadores químico e biológico registrados e conferidos pela interface");
 
       await api("/availability/generate-weekly", {
         professional_id: piercer.id, weekdays: [0, 1, 2, 3, 4, 5, 6], start_time: "10:00", end_time: "17:00",

@@ -209,21 +209,40 @@ test("profissional preenche e finaliza retorno passado com antecedência de 60 m
       method: "POST",
       body: { indicator_confirmed: true, payments: [] },
     });
-    assert.match(missing.json.error, /indicador químico/);
+    assert.match(missing.json.error, /indicadores químico e biológico/);
     const unrelated = await api(target + "/chemical-indicators", {
       method: "POST",
       body: { appointment_item_id: mixed.json.items[0].id, identification: "Indicador anterior do retorno", result: "reprovado" },
     });
     assert.equal(unrelated.status, 201, JSON.stringify(unrelated.json));
     assert.deepEqual(unrelated.json.review_indicator_ids, []);
+    const unlinked = await api(target + "/chemical-indicators", {
+      method: "POST",
+      body: { procedure_name: "Outro procedimento", indicator_kind: "biological", identification: "Registro avulso", result: "aprovado" },
+    });
+    assert.equal(unlinked.status, 201, JSON.stringify(unlinked.json));
+    assert.equal(unlinked.json.indicator.appointment_item_id, null);
     const indicator = await api(target + "/chemical-indicators", {
       method: "POST",
       body: { appointment_item_id: mixed.json.items[1].id, identification: "Ciclo QA", result: "aprovado" },
     });
     assert.equal(indicator.status, 201, JSON.stringify(indicator.json));
-    assert.deepEqual(indicator.json.review_indicator_ids, [indicator.json.indicator.id]);
+    assert.deepEqual(indicator.json.review_indicator_ids, []);
+    const onlyChemical = await api(target + "/complete", {
+      method: "POST",
+      body: { indicator_confirmed: true, payments: [] },
+    });
+    assert.equal(onlyChemical.status, 400, JSON.stringify(onlyChemical.json));
+    assert.match(onlyChemical.json.error, /indicadores químico e biológico/);
+    const biological = await api(target + "/chemical-indicators", {
+      method: "POST",
+      body: { appointment_item_id: mixed.json.items[1].id, indicator_kind: "biological", identification: "Biológico QA", result: "aprovado" },
+    });
+    assert.equal(biological.status, 201, JSON.stringify(biological.json));
+    const indicatorIds = [indicator.json.indicator.id, biological.json.indicator.id];
+    assert.deepEqual(biological.json.review_indicator_ids, indicatorIds);
     const bypass = await api(target, { method: "PATCH", body: { status: "atendido" } });
-    assert.match(bypass.json.error, /indicador químico/);
+    assert.match(bypass.json.error, /indicadores químico e biológico/);
     const done = await api(target + "/complete", { method: "POST", body: { indicator_confirmed: true, payments: [] } });
     assert.equal(done.status, 200, JSON.stringify(done.json));
     const review = await withTenantSchema(clinic.tenant.id, (db) =>
@@ -233,7 +252,7 @@ test("profissional preenche e finaliza retorno passado com antecedência de 60 m
     );
     assert.ok(review.actor_user_id && review.created_at);
     assert.equal(review.metadata.professional_id, professional.json.id);
-    assert.deepEqual(review.metadata.indicators, [indicator.json.indicator.id]);
+    assert.deepEqual(review.metadata.indicators, indicatorIds);
     assert.equal(complete.json.appointment_date, past);
     assert.equal(String(complete.json.appointment_time).slice(0, 5), "10:00");
     assert.equal(Number(complete.json.remaining_value), 0);

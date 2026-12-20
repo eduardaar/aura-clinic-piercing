@@ -12,6 +12,7 @@ import { useFormDraft } from "../../lib/useFormDraft";
 import { asArray, asNumber, asObject } from "../../lib/utils";
 import { currency } from "../shared/helpers";
 import { editableInfoSections } from "../../lib/servicePresentation";
+import { isPerforation } from "../../../../backend/src/config/procedureType.js";
 
 const CATEGORIES = ["Piercing", "Avaliação", "Retorno", "Troca de joia", "Manutenção", "Outro"];
 const CHECKLIST_PRESETS = [
@@ -161,6 +162,7 @@ export function ServicesWorkspace() {
     event.preventDefault();
     if (!form.name.trim()) return setError("Informe o nome do tipo de atendimento.");
     if (!editingId && !form.category) return setError("Selecione a categoria do atendimento.");
+    if (!editingId && typeof form.is_perforation !== "boolean") return setError("Selecione se o procedimento envolve perfuração.");
     if (Number(form.base_price || 0) < 0 || Number(form.deposit_value || 0) < 0) return setError("Preço e sinal não podem ser negativos.");
     if (Number(form.duration_minutes || 0) <= 0) return setError("Informe uma duração válida.");
     const payloadToSave = { ...servicePresentationPayload(form), inventory_items: form.inventory_items.filter((item) => item.inventory_item_id) };
@@ -236,6 +238,12 @@ export function ServicesWorkspace() {
           {CATEGORIES.map((item) => (
                   <option key={item}>{item}</option>))}</Select><Input label="Nome" value={form.name} onChange={(name) => setForm({ ...form, name })} required /><Input label="Região do corpo" value={form.body_area} onChange={(body_area) => setForm({ ...form, body_area })} /><Input type="number" min={Number(form.duration_minutes)%30?0.01:0.5} step={Number(form.duration_minutes)%30?"any":0.5} label="Duração (horas)" value={Number(form.duration_minutes)/60 || ""} onChange={(hours) => setForm({ ...form, duration_minutes: Math.round(Number(hours)*60) })} /><Input type="number" min="0" step="0.01" inputMode="decimal" label="Preço" value={form.base_price} onChange={(base_price) => setForm({ ...form, base_price })} /><Input type="number" min="0" step="0.01" inputMode="decimal" label="Sinal" value={form.deposit_value} onChange={(deposit_value) => setForm({ ...form, deposit_value })} /></div>
         <Textarea label="Descrição completa" value={form.description} onChange={(description) => setForm({ ...form, description })} />
+        <Select label="Tipo para biossegurança" value={form.is_perforation == null ? "" : String(form.is_perforation)}
+          onChange={(value) => setForm({ ...form, is_perforation: value === "" ? null : value === "true" })} required={!editingId}>
+          <option value="">{editingId ? `Pelo nome: ${isPerforation(form.name) ? "Perfuração" : "Sem perfuração"}` : "Selecione o tipo"}</option>
+          <option value="true">Perfuração</option>
+          <option value="false">Sem perfuração</option>
+        </Select>
         <small className="field-hint">Aparece na etapa final do agendamento online, em "Sobre o procedimento". O cartão usa a descrição curta abaixo.</small>
         </FormSection>
         <FormSection title="Apresentação no agendamento online" badge="Online">

@@ -103,17 +103,17 @@ export const REPORT_CATALOG = Object.freeze([
     columns: columns(["id", "Execução"], ["execution_date", "Data", "date"], ["client", "Cliente"], ["appointment_id", "Atendimento"],
       ["professional", "Profissional"], ["procedure", "Procedimento"], ["sterilization_cycle", "Ciclo de esterilização"],
       ["sterilization_record", "Registro/comprovante"], ["applied_jewelry", "Joia aplicada"], ["material_lots", "Materiais/lotes"],
-      ["indicators", "Indicadores químicos", "count"], ["indicators_approved", "Aprovados", "count"], ["indicators_failed", "Reprovados", "count"],
+      ["indicators", "Indicadores", "count"], ["indicators_approved", "Aprovados", "count"], ["indicators_failed", "Reprovados", "count"],
       ["indicator_lots", "Lote/identificação dos indicadores"], ["indicator_photo", "Foto do indicador", "boolean"])
   },
   {
-    type: "chemical_indicators", label: "Indicadores químicos por procedimento", category: "Clientes e clínico", pagination: "server",
+    type: "chemical_indicators", label: "Indicadores de biossegurança por procedimento", category: "Clientes e clínico", pagination: "server",
     filters: [...PERIOD_FILTERS, PROFESSIONAL_FILTER,
       filter("result", "Resultado", "select", [option("aprovado", "Aprovado"), option("reprovado", "Reprovado"), option("nao_informado", "Não informado")]),
       filter("status", "Situação", "select", [option("ativo", "Ativo"), option("anulado", "Anulado")])],
     columns: columns(["id", "ID"], ["procedure_date", "Data", "date"], ["client", "Cliente"], ["appointment_id", "Atendimento"],
       ["professional", "Profissional"], ["procedure", "Procedimento"], ["body_region", "Região"], ["jewelry", "Joia"],
-      ["indicator_type", "Tipo"], ["indicator_brand", "Marca"], ["indicator_lot", "Lote"], ["indicator_date", "Data do indicador", "date"],
+      ["indicator_kind_label", "Classificação"], ["indicator_type", "Tipo"], ["indicator_brand", "Marca"], ["indicator_lot", "Lote"], ["indicator_date", "Data do indicador", "date"],
       ["identification", "Identificação"], ["result", "Resultado", "status"], ["has_photo", "Foto", "boolean"], ["status", "Situação", "status"],
       ["registered_by", "Registrado por"], ["registered_at", "Registrado em", "datetime"], ["void_reason", "Motivo da anulação"])
   },
@@ -625,6 +625,7 @@ export async function buildReport(db, type, filters = {}, context = {}) {
     await setPaged(`
       SELECT pci.id, a.appointment_date AS procedure_date, c.full_name AS client, pci.appointment_id,
         p.name AS professional, pci.procedure_name AS procedure, pci.body_region, upper(left(pci.jewelry_name,1)) || lower(substr(pci.jewelry_name,2)) AS jewelry,
+        pci.indicator_kind, CASE WHEN pci.indicator_kind='biological' THEN 'Biológico' ELSE 'Químico' END AS indicator_kind_label,
         pci.indicator_type, pci.indicator_brand, pci.indicator_lot, pci.indicator_date, pci.identification, pci.result,
         (pci.photo_filename IS NOT NULL) AS has_photo, pci.status, u.name AS registered_by,
         ${LOCAL_DATETIME("pci.created_at")} AS registered_at, pci.void_reason

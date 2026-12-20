@@ -54,7 +54,7 @@ before(async () => {
   const plan = await api("/subscription", { method: "PATCH", body: { plan_code: "studio" } });
   assert.equal(plan.status, 200, JSON.stringify(plan.json));
 
-  const service = await api("/services", { method: "POST", body: { name: "Lóbulo Relatório", duration_minutes: 30, price: 100, deposit_value: 0 } });
+  const service = await api("/services", { method: "POST", body: { name: "Lóbulo Relatório", is_perforation: true, duration_minutes: 30, price: 100, deposit_value: 0 } });
   assert.equal(service.status, 201, JSON.stringify(service.json));
   ctx.serviceId = service.json.id;
   const p1 = await api("/professionals", { method: "POST", body: { name: "Piercer Relatório Um", phone: "11955550001", service_ids: [ctx.serviceId] } });
@@ -176,10 +176,10 @@ test("desempenho por profissional: faturamento das execuções e comissão dos l
   assert.doesNotMatch(csv.text.split("\n")[0], /Comissão/);
 });
 
-test("indicadores químicos: relatório próprio e biossegurança leem execução + indicador", async () => {
+test("indicadores de biossegurança: relatório distingue químico e biológico e lê a execução", async () => {
   const report = await api(`/reports/chemical_indicators?${range}`);
   assert.equal(report.status, 200, JSON.stringify(report.json));
-  const row = report.json.rows.find((item) => Number(item.appointment_id) === Number(ctx.a1.id));
+  const row = report.json.rows.find((item) => Number(item.appointment_id) === Number(ctx.a1.id) && item.indicator_kind === "chemical");
   assert.ok(row, JSON.stringify(report.json.rows));
   assert.match(String(row.client).toLowerCase(), /cliente relatório um/);
   assert.equal(row.indicator_lot, "LOTE-REL-1");
@@ -190,16 +190,17 @@ test("indicadores químicos: relatório próprio e biossegurança leem execuçã
   assert.equal(row.professional, "Piercer Relatório Um");
   assert.equal((await api(`/reports/chemical_indicators?${range}&result=reprovado`)).json.rows.length, 0);
   const filtered=(await api(`/reports/chemical_indicators?${range}&professional_id=${ctx.p2}`)).json.rows;
-  assert.deepEqual(filtered.map(row=>Number(row.appointment_id)),[ctx.a2.id]);
+  assert.deepEqual(filtered.map(row=>Number(row.appointment_id)),[ctx.a2.id, ctx.a2.id]);
+  assert.deepEqual(filtered.map((row) => row.indicator_kind_label).sort(), ["Biológico", "Químico"]);
 
   const biosafety = await api(`/reports/biosafety?${range}`);
   assert.equal(biosafety.status, 200, JSON.stringify(biosafety.json));
   const execution = biosafety.json.rows.find((item) => Number(item.appointment_id) === Number(ctx.a1.id));
   assert.ok(execution, "execução finalizada aparece na biossegurança");
-  assert.equal(Number(execution.indicators), 1);
-  assert.equal(Number(execution.indicators_approved), 1);
-  assert.equal(execution.indicator_lots, "LOTE-REL-1");
-  assert.ok(biosafety.json.rows.some((item) => Number(item.appointment_id) === Number(ctx.a2.id) && Number(item.indicators) === 1), "segundo atendimento registra o próprio indicador");
+  assert.equal(Number(execution.indicators), 2);
+  assert.equal(Number(execution.indicators_approved), 2);
+  assert.match(execution.indicator_lots, /LOTE-REL-1/);
+  assert.ok(biosafety.json.rows.some((item) => Number(item.appointment_id) === Number(ctx.a2.id) && Number(item.indicators) === 2), "segundo atendimento registra os próprios indicadores");
 });
 
 test("ajustes de valor: relatório discrimina tipo, valor, motivo, usuário e situação", async () => {

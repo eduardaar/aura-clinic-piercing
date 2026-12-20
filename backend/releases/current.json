@@ -1,27 +1,13 @@
 {
-  "id": "2026-12-20-anamnese-revisao-e-banners",
+  "id": "2026-12-20-indicadores-de-biosseguranca",
   "announcements": [
     {
-      "slug": "ficha-de-tatuagem-e-historico",
-      "title": "Ficha de tatuagem com histórico ao lado",
-      "summary": "Use Nova ficha de anamnese para escolher a sessão e iniciar o preenchimento.",
-      "category": "Tatuagem",
-      "content": "As fichas assinadas do cliente ficam em uma coluna ao lado do formulário no computador e no tablet. No celular, a ficha e o histórico são exibidos em uma coluna."
-    },
-    {
-      "slug": "indicador-e-excecao-de-agendamento",
-      "title": "Revisão do indicador e das pendências da agenda",
-      "summary": "O indicador químico é obrigatório na finalização de perfurações.",
+      "slug": "indicadores-quimico-e-biologico-na-perfuracao",
+      "title": "Indicadores químico e biológico nas perfurações",
+      "summary": "A finalização de uma perfuração exige os dois indicadores aprovados e a confirmação da revisão.",
       "category": "Agenda",
-      "content": "Tatuagem, retorno e outros serviços sem perfuração seguem sem essa confirmação. Ao remarcar ou confirmar uma solicitação com pendência vencida, somente a administração pode justificar a liberação. O motivo fica no histórico e a pendência permanece em aberto."
-    },
-    {
-      "slug": "acesso-direto-aos-banners",
-      "title": "Acesso direto aos banners do catálogo",
-      "summary": "Abra Catálogo → Banners para editar os destaques da vitrine.",
-      "category": "Catálogo",
-      "content": "Confira as dimensões recomendadas para computador e celular junto ao envio da imagem. Use a prévia para revisar cada versão antes de publicar."
+      "content": "Registre cada indicador com sua classificação no atendimento. A obrigação segue o tipo definido no cadastro do serviço. Tatuagem, retorno, troca de joia e outros serviços sem perfuração seguem sem essa exigência. Consulte os dois tipos no histórico e no relatório de biossegurança."
     }
   ],
-  "source_digest": "cc18484f3e610e878f504de55dabd396e54727aafe2eb44de64ffc691ede0c2d"
+  "source_digest": "88c1699d4c7bb5413bcd687fe50d595b85cf42d42a86b1bcd7bb3c30fa0fde5f"
 }

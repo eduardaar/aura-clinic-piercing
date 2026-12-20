@@ -253,6 +253,7 @@ export function defaultServiceForm() {
   return {
     name: "",
     category: "",
+    is_perforation: null,
     body_area: "",
     description: "",
     pre_service_notes: "",

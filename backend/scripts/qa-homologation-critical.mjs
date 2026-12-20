@@ -122,7 +122,7 @@ await stage("H-02/H-04", async () => {
     { key: "nostril", name: "QA Perfuracao nostril", duration_minutes: 45, price: 140, deposit_value: 50 },
     { key: "troca", name: "QA Troca de joia", duration_minutes: 20, price: 35, deposit_value: 0 },
   ]) {
-    const response = await expect("H-03.1", `Cria servico ${service.name}`, "/services", { method: "POST", body: { ...service, category:service.key==="troca"?"Troca":"Piercing", body_area:service.key==="helix"?"Helix":"", active_online_booking:true,postcare_enabled:true,postcare_days:[7,15,30] } });
+    const response = await expect("H-03.1", `Cria servico ${service.name}`, "/services", { method: "POST", body: { ...service, is_perforation: service.key !== "troca", category:service.key==="troca"?"Troca":"Piercing", body_area:service.key==="helix"?"Helix":"", active_online_booking:true,postcare_enabled:true,postcare_days:[7,15,30] } });
     ids[service.key] = response.json?.id;
   }
   const service = await call("/services");
@@ -272,6 +272,9 @@ await stage("H-13/H-17", async () => {
   }});
   await expect("H-15.3", "Registra indicador químico da perfuração", "/appointments/"+ids.appointment+"/chemical-indicators", {
     method:"POST",body:{appointment_item_id:appointment.json?.items?.[0]?.id,identification:"Lote QA",result:"aprovado"}
+  });
+  await expect("H-15.4", "Registra indicador biológico da perfuração", "/appointments/"+ids.appointment+"/chemical-indicators", {
+    method:"POST",body:{appointment_item_id:appointment.json?.items?.[0]?.id,indicator_kind:"biological",identification:"Lote biológico QA",result:"aprovado"}
   });
   const completed = await expect("H-16.1", "Conclui atendimento com pagamento parcial e receber parcelado", `/appointments/${ids.appointment}/complete`, { method: "POST", body: {
     indicator_confirmed:true, payments: [{ amount: 60, method: "Pix", status: "pago" }], installment_count: 2,

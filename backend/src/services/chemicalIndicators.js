@@ -130,6 +130,7 @@ export function normalizeIndicatorDate(value, today = localDate()) {
 export function normalizeChemicalIndicatorInput(body = {}, { hasPhoto = false, today } = {}) {
   const input = {
     appointment_item_id: optionalPositiveId(body.appointment_item_id, "Selecione um procedimento válido do atendimento."),
+    indicator_kind: body.indicator_kind ?? "chemical",
     procedure_name: cleanText(body.procedure_name, LIMITS.procedure_name),
     indicator_type: cleanText(body.indicator_type, LIMITS.indicator_type),
     indicator_brand: cleanText(body.indicator_brand, LIMITS.indicator_brand),
@@ -139,6 +140,8 @@ export function normalizeChemicalIndicatorInput(body = {}, { hasPhoto = false, t
     result: cleanText(body.result, 40).toLowerCase() || "nao_informado",
     notes: cleanMultiline(body.notes, LIMITS.notes)
   };
+  if (!["chemical", "biological"].includes(input.indicator_kind))
+    throw new ChemicalIndicatorError("Selecione indicador químico ou biológico.");
   if (!CHEMICAL_INDICATOR_RESULTS.includes(input.result)) {
     throw new ChemicalIndicatorError("Resultado do indicador inválido. Use aprovado, reprovado ou não informado.");
   }
@@ -280,6 +283,7 @@ export async function getAppointmentChemicalIndicators(db, appointmentId, { canV
     },
     procedures,
     indicators,
+    requires_indicators: Boolean(required),
     review_indicator_ids: indicatorReviewIds(required, indicators),
   };
 }
@@ -334,14 +338,14 @@ export async function insertIndicator(tx, { appointmentId, body = {}, file = nul
     const inserted = await tx.run(
       `INSERT INTO procedure_chemical_indicators
         (appointment_id, service_execution_id, appointment_item_id, client_id, professional_id, service_id, procedure_id,
-         procedure_name, body_region, jewelry_id, jewelry_name, indicator_type, indicator_brand, indicator_lot,
+         procedure_name, body_region, jewelry_id, jewelry_name, indicator_kind, indicator_type, indicator_brand, indicator_lot,
          indicator_date, identification, result, photo_filename, notes, created_by_user_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
       [
         appointment.id, execution?.id || null, procedure.appointment_item_id || null, appointment.client_id,
         appointment.professional_id || null, procedure.service_id || null, procedure.procedure_id || null,
         procedure.procedure_name, procedure.body_region || null, procedure.jewelry_id || null, procedure.jewelry_name || null,
-        input.indicator_type || null, input.indicator_brand || null, input.indicator_lot || null,
+        input.indicator_kind, input.indicator_type || null, input.indicator_brand || null, input.indicator_lot || null,
         input.indicator_date, input.identification || null, input.result, photoFilename, input.notes || null, userId
       ]
     );
@@ -353,9 +357,9 @@ export async function insertIndicator(tx, { appointmentId, body = {}, file = nul
     const row = await tx.get(`${INDICATOR_SELECT} WHERE pci.id = ?`, [inserted.returnedId]);
     await recordAudit(tx, {
       req, module: "clinical", action: "chemical_indicator_create", entityType: "chemical_indicator", entityId: row.id,
-      reason: "Indicador químico registrado",
+      reason: input.indicator_kind === "biological" ? "Indicador biológico registrado" : "Indicador químico registrado",
       after: auditSnapshot(row),
-      metadata: { appointment_id: appointment.id, client_id: appointment.client_id, appointment_status: appointment.status },
+      metadata: { appointment_id: appointment.id, client_id: appointment.client_id, appointment_status: appointment.status, indicator_kind: input.indicator_kind },
       severity: appointment.status === "atendido" ? "warning" : "info"
     });
     return serializeIndicator(row);
@@ -439,6 +443,7 @@ function auditSnapshot(row) {
     body_region: row.body_region,
     jewelry_id: row.jewelry_id,
     jewelry_name: row.jewelry_name,
+    indicator_kind: row.indicator_kind,
     indicator_type: row.indicator_type,
     indicator_brand: row.indicator_brand,
     indicator_lot: row.indicator_lot,

@@ -135,7 +135,7 @@ export async function subjectDataExport(db, clientId) {
   // (fica no cofre); a exportação diz apenas se ela existe.
   const chemicalIndicators = await db.all(
     `SELECT id, appointment_id, service_execution_id, appointment_item_id, procedure_name, body_region, jewelry_id,
-       jewelry_name, indicator_type, indicator_brand, indicator_lot, indicator_date, identification, result,
+       jewelry_name, indicator_kind, indicator_type, indicator_brand, indicator_lot, indicator_date, identification, result,
        (photo_filename IS NOT NULL) AS has_photo, notes, status, created_at, voided_at, void_reason
      FROM procedure_chemical_indicators WHERE client_id = ? ORDER BY created_at DESC, id DESC`,
     [clientId]

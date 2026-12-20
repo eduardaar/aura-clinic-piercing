@@ -22,17 +22,18 @@ const ACTION_LABELS = {
   discount: "Desconto manual",
   value_adjustment_add: "Ajuste de valor incluído", value_adjustment_void: "Ajuste de valor anulado",
   rule_create: "Regra de comissão criada", rule_update: "Regra de comissão alterada", rule_deactivate: "Regra de comissão desativada",
-  chemical_indicator_create: "Indicador químico registrado", chemical_indicator_void: "Indicador químico anulado",
+  chemical_indicator_create: "Indicador de biossegurança registrado", chemical_indicator_void: "Indicador de biossegurança anulado",
+  chemical_indicator_review: "Indicadores de biossegurança conferidos",
   // Leituras auditadas do registro clínico, devolução/crédito de venda e
   // recálculo de comissão também são gravados pelo backend.
-  chemical_indicator_read: "Indicador químico consultado", chemical_indicator_history_read: "Histórico de indicadores consultado",
+  chemical_indicator_read: "Indicador de biossegurança consultado", chemical_indicator_history_read: "Histórico de indicadores consultado",
   return: "Devolução", apply_client_credit: "Crédito do cliente aplicado", recalculate: "Recálculo de comissão"
 };
 const ENTITY_LABELS = {
   user: "Usuário", access_profile: "Perfil de acesso", client: "Cliente", appointment: "Atendimento",
   financial_entry: "Lançamento financeiro", inventory_item: "Item de estoque", report: "Relatório",
   sales_order: "Venda", professional: "Profissional", commission_rule: "Regra de comissão",
-  chemical_indicator: "Indicador químico"
+  chemical_indicator: "Indicador de biossegurança"
 };
 const SEVERITY_LABELS = { info: "Informativo", warning: "Atenção", critical: "Crítico" };
 

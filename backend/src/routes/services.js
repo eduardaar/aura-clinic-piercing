@@ -97,13 +97,14 @@ router.post("/api/services", withFeature("procedures", async (req, res, db) => {
   if (presentationError(req, res)) return;
   const result = await db.run(
     `INSERT INTO services
-      (name,category,body_area,description,duration_minutes,price,deposit_value,is_active,active_online_booking,pre_service_notes,
+      (name,category,is_perforation,body_area,description,duration_minutes,price,deposit_value,is_active,active_online_booking,pre_service_notes,
        minimum_age_years,requires_guardian,requires_signed_term,return_after_days,scheduling_interval_minutes,
        minimum_advance_minutes,postcare_enabled,postcare_days,aftercare_instructions,checklist_config,biosafety_config)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
     [
       req.body.name,
       String(req.body.category || "Piercing").trim(),
+      req.body.is_perforation ?? null,
       String(req.body.body_area || "").trim(),
       req.body.description || "",
       Number(req.body.duration_minutes || 40),
@@ -144,12 +145,13 @@ async function updateService(req, res, db) {
   if (!service) return res.status(404).json({ error: "Servico nao encontrado." });
   if (presentationError(req, res)) return;
   await db.run(
-    `UPDATE services SET name=?,category=?,body_area=?,description=?,duration_minutes=?,price=?,deposit_value=?,is_active=?,active_online_booking=?,pre_service_notes=?,
+    `UPDATE services SET name=?,category=?,is_perforation=?,body_area=?,description=?,duration_minutes=?,price=?,deposit_value=?,is_active=?,active_online_booking=?,pre_service_notes=?,
       minimum_age_years=?,requires_guardian=?,requires_signed_term=?,return_after_days=?,scheduling_interval_minutes=?,
       minimum_advance_minutes=?,postcare_enabled=?,postcare_days=?,aftercare_instructions=?,checklist_config=?,biosafety_config=? WHERE id=?`,
     [
       req.body.name ?? service.name,
       String(req.body.category ?? service.category ?? "Piercing").trim(),
+      req.body.is_perforation === undefined ? service.is_perforation : req.body.is_perforation,
       String(req.body.body_area ?? service.body_area ?? "").trim(),
       req.body.description ?? service.description,
       Number(req.body.duration_minutes ?? service.duration_minutes),

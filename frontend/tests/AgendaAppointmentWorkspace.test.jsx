@@ -110,10 +110,26 @@ beforeEach(() => {
 });
 
 describe("Detalhes do Agendamento — área de trabalho", () => {
+  it("a categoria comercial Piercing não exige os indicadores para aplicação dental", () => {
+    renderQuick(
+      { ...baseAppointment, items: [baseAppointment.items[0]] },
+      [{ ...services[0], name: "Piercing Dental (Tooth Gem)", category: "Piercing" }],
+    );
+    expect(screen.queryByRole("checkbox", { name: /Revisei e confirmo os indicadores/ })).not.toBeInTheDocument();
+  });
+
+  it("o tipo de perfuração explícito exige ambos os indicadores mesmo em outra categoria", () => {
+    renderQuick(
+      { ...baseAppointment, items: [baseAppointment.items[0]] },
+      [{ ...services[0], name: "Serviço com nome comercial", category: "Outro", is_perforation: true }],
+    );
+    expect(screen.getByRole("checkbox", { name: /indicadores químico e biológico/ })).toBeDisabled();
+  });
+
   it("profissional abre retorno passado, preenche a ficha e finaliza preservando a data agendada", async () => {
     mocks.session = { user: { id: 2, role: "piercer" } };
     const user = userEvent.setup();
-    const { onSaved } = renderQuick({ ...baseAppointment, appointment_date: "2020-01-10", procedure: "Retorno", service_rules_snapshot: [{ minimum_advance_minutes: 60 }] }, services.map(item=>({...item,category:"Retorno"})));
+    const { onSaved } = renderQuick({ ...baseAppointment, appointment_date: "2020-01-10", procedure: "Retorno", service_rules_snapshot: [{ minimum_advance_minutes: 60 }] }, services.map(item=>({...item,category:"Piercing",name:"Retorno"})));
     await user.type(screen.getByLabelText("Observações clínicas (opcional)"), "Cicatrização adequada.");
     expect(screen.queryByRole("checkbox",{name:/Revisei e confirmo/})).toBeNull();
     await user.click(screen.getByRole("button", { name: "Revisar e finalizar" }));
