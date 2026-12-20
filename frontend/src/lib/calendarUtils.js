@@ -30,16 +30,44 @@ export function buildWeekDays(date) {
   return Array.from({ length: 7 }, (_, index) => addDays(start, index));
 }
 
-export function buildTimeSlots(items) {
-  const safeItems = asArray(items);
-  const baseHours = Array.from({ length: 11 }, (_, index) => `${String(index + 8).padStart(2, "0")}:00`);
-  const eventHours = safeItems.map((item) => `${String(item?.appointment_time || "00").slice(0, 2)}:00`);
-  const first=Math.min(8,...eventHours.map(h=>Number(h.slice(0,2))));
-  const last=Math.max(baseHours.length+7,...safeItems.map(item=>Number((item.end_time || item.appointment_time || "00").slice(0,2))));
-  return Array.from({length:last-first+1},(_,i)=>String(i+first).padStart(2,"0")+":00").map((hour) => ({
-    hour,
-    items: safeItems.filter((item) => String(item?.appointment_time || "").slice(0, 2) === hour.slice(0, 2))
-  }));
+export function buildDailyTimeline(items) {
+  const appointments = items.flatMap((item) => {
+    const start = clockMinutes(item.appointment_time);
+    if (!Number.isFinite(start) || start < 0 || start >= 1440) return [];
+    const end = clockMinutes(item.end_time);
+    const duration = Number(item.duration_minutes);
+    const fallbackEnd = start + (Number.isFinite(duration) && duration > 0 ? duration : 40);
+    return [{ item, start, end: Math.min(1440, end > start ? end : fallbackEnd), lane: 0, lanes: 1 }];
+  }).sort((a, b) => a.start - b.start || b.end - a.end);
+
+  const first = Math.min(8, ...appointments.map(({ start }) => Math.floor(start / 60)));
+  const last = Math.max(19, ...appointments.map(({ end }) => Math.ceil(end / 60)));
+  const hours = Array.from({ length: last - first }, (_, index) => `${String(first + index).padStart(2, "0")}:00`);
+
+  // Each connected group of appointments shares the same column widths, even
+  // when it spans several hour rows. Adjacent groups can use the full width.
+  let group = [];
+  let laneEnds = [];
+  let groupEnd = 0;
+  let maxLanes = 1;
+  function finishGroup() {
+    for (const appointment of group) appointment.lanes = laneEnds.length;
+    maxLanes = Math.max(maxLanes, laneEnds.length);
+  }
+  for (const appointment of appointments) {
+    if (appointment.start >= groupEnd) {
+      finishGroup();
+      group = [];
+      laneEnds = [];
+    }
+    const freeLane = laneEnds.findIndex((end) => end <= appointment.start);
+    appointment.lane = freeLane === -1 ? laneEnds.length : freeLane;
+    laneEnds[appointment.lane] = appointment.end;
+    group.push(appointment);
+    groupEnd = Math.max(groupEnd, appointment.end);
+  }
+  finishGroup();
+  return { firstMinute: first * 60, hours, appointments, maxLanes };
 }
 
 export function movePeriod(date, mode, direction) {

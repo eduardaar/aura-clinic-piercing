@@ -13,7 +13,7 @@ import { ResponsiveEditableList } from "../../components/common/TransactionField
 import { CollapsibleIndicators } from "../../components/common/CollapsibleIndicators";
 import { asArray, asNumber, asObject, formatDate, localDateValue } from "../../lib/utils";
 import { apiFetch, readStoredSession, tenantSlug, useApiInvalidate, useFetch } from "../../lib/api";
-import { appointmentWindow,occupiedWarning,buildCalendar, buildTimeSlots, dateKey, movePeriod } from "../../lib/calendarUtils";
+import { appointmentWindow, occupiedWarning, buildCalendar, buildDailyTimeline, dateKey, movePeriod } from "../../lib/calendarUtils";
 import { defaultAppointment, defaultProfessionalForm, defaultScheduleBlock } from "../../lib/defaultForms";
 import { appointmentWhatsAppMessage, currency, personName, statusClass, weekdayLabel, whatsappUrl } from "../../features/shared/helpers";
 import { SmartCombobox } from "../../components/common/SmartCombobox";
@@ -1281,7 +1281,8 @@ export function GoogleLikeCalendar({ days, mode, refresh = undefined, onSelect =
 
 export function DailyAgenda({ day, refresh = undefined, onSelect = undefined, onEmptySlot, renderEvent = null }) {
   const released = day.items.filter(item => ["cancelado", "recusado", "remarcado", "nao_compareceu"].includes(item.status));
-  const slots = buildTimeSlots(day.items.filter(item => !released.includes(item)));
+  const { firstMinute, hours, appointments, maxLanes } = buildDailyTimeline(day.items.filter(item => !released.includes(item)));
+  const pixelsPerMinute = 3;
   return (
     <div className="daily-calendar">
       <div className="daily-heading">
@@ -1302,15 +1303,28 @@ export function DailyAgenda({ day, refresh = undefined, onSelect = undefined, on
           </Accordion.Item>
         </Accordion>
       )}
-      {slots.map((slot) => (
-        <div className="time-slot" key={slot.hour} onClick={() => onEmptySlot?.({ appointment_date: dateKey(day.date), appointment_time: slot.hour })}>
-          <span>{slot.hour}</span>
-          <div className="time-track">{asArray(slot.items).map(item=>
-            <div key={item.id} className="time-booking" style={{top:Number(item.appointment_time.slice(3,5))*3,height:Number(item.duration_minutes || 40)*3,borderColor:item.calendar_color || "#c8a96a"}}>
-              {renderEvent ? renderEvent(item) : <CalendarEvent item={item} refresh={refresh} onSelect={onSelect} />}
-            </div>)}</div>
+      <div className="daily-timeline-scroll">
+        <div className="daily-timeline" style={{ minWidth: `calc(var(--agenda-hour-label) + ${maxLanes * 90}px)`, gridAutoRows: 60 * pixelsPerMinute }}>
+          {hours.map((hour, index) => (
+            <div className="time-slot" key={hour} style={{ gridRow: index + 1 }} onClick={() => onEmptySlot?.({ appointment_date: dateKey(day.date), appointment_time: hour })}>
+              <span>{hour}</span>
+            </div>
+          ))}
+          <div className="time-track" style={{ gridRow: `1 / ${hours.length + 1}` }}>
+            {appointments.map(({ item, start, end, lane, lanes }) => (
+              <div key={item.id} className="time-booking" style={{
+                top: (start - firstMinute) * pixelsPerMinute,
+                height: (end - start) * pixelsPerMinute,
+                insetInlineStart: `calc(${lane / lanes * 100}% + 2px)`,
+                insetInlineEnd: `calc(${(lanes - lane - 1) / lanes * 100}% + 2px)`,
+                borderColor: item.calendar_color || "#c8a96a",
+              }}>
+                {renderEvent ? renderEvent(item) : <CalendarEvent item={item} refresh={refresh} onSelect={onSelect} />}
+              </div>
+            ))}
+          </div>
         </div>
-      ))}
+      </div>
     </div>
   );
 }

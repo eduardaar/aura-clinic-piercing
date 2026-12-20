@@ -39,3 +39,22 @@ test("um cancelamento continua acessível sem cobrir a nova reserva", async () =
     view.unmount();
   }
 });
+
+test("a agenda diária separa reservas simultâneas entre horas e reaproveita a largura depois", async () => {
+  const { buildDailyTimeline } = await import("../src/lib/calendarUtils.js");
+  const { firstMinute, hours, appointments, maxLanes } = buildDailyTimeline([
+    { appointment_time: "10:20", duration_minutes: 40 },
+    { appointment_time: "09:45", end_time: "11:00" },
+    { appointment_time: "10:00", duration_minutes: 30 },
+    { appointment_time: "11:00", duration_minutes: 15 },
+    { appointment_time: "23:45", duration_minutes: 15 },
+  ]);
+
+  assert.equal(firstMinute, 480);
+  assert.equal(hours.at(-1), "23:00");
+  assert.equal(maxLanes, 3);
+  assert.deepEqual(appointments.map(({ lane, lanes }) => [lane, lanes]), [
+    [0, 3], [1, 3], [2, 3], [0, 1], [0, 1],
+  ]);
+  assert.equal(appointments.at(-1).end, 1440);
+});

@@ -1,27 +1,13 @@
 {
-  "id": "2026-12-17-tatuagem-agenda-e-catalogo",
+  "id": "2026-12-20-ajustes-visuais-da-agenda",
   "announcements": [
     {
-      "slug": "ficha-de-tatuagem-no-estudio-ou-por-link",
-      "title": "Ficha de tatuagem no estúdio ou por link",
-      "summary": "Escolha o tatuador e abra a ficha da sessão para preencher no tablet ou compartilhar com o cliente.",
-      "category": "Tatuagem",
-      "content": "O link vale por 24 horas e aceita um único envio. Confira as respostas e os alertas de saúde antes de assinar no estúdio. Para menores de idade, o responsável também precisa comparecer e assinar. Consulte e imprima as fichas finalizadas nas abas Ficha de anamnese e Clientes."
-    },
-    {
-      "slug": "pendencias-por-profissional-e-indicador",
-      "title": "Pendências de agenda por profissional",
-      "summary": "A confirmação do indicador químico é obrigatória apenas para atendimentos com perfuração.",
+      "slug": "agendamentos-simultaneos-lado-a-lado",
+      "title": "Agendamentos simultâneos lado a lado",
+      "summary": "Na visão diária, atendimentos no mesmo horário aparecem em colunas separadas.",
       "category": "Agenda",
-      "content": "Se um atendimento iniciado continuar em aberto após 24 horas do horário agendado, o profissional fica impedido de fazer novas reservas até regularizar as pendências vencidas. O administrador pode registrar o motivo de uma exceção para criar uma reserva. O atendimento continua pendente."
-    },
-    {
-      "slug": "banners-e-carrinho-com-fotos",
-      "title": "Banners do catálogo e carrinho com fotos",
-      "summary": "Em Catálogo, abra Banners para configurar imagens, ordem e destinos dos destaques.",
-      "category": "Catálogo",
-      "content": "Confira a prévia para celular e computador antes de publicar. No carrinho, o cliente pode ajustar as quantidades e conferir a foto, o preço unitário e o subtotal de cada joia. Ao finalizar pelo WhatsApp, ele revisa e envia a mensagem com os itens e o valor total."
+      "content": "Cada cartão ocupa o intervalo do atendimento. Ao rolar a agenda no computador, o cabeçalho fixo cobre os cartões que passam por trás dele. No celular, os cartões ficam acessíveis ao toque."
     }
   ],
-  "source_digest": "5fb13c46f1f4ea49e32735ccc8ad9f7f76efda377ae07d2d36d07d899f029278"
+  "source_digest": "0518dd7fe9cd1cc5f9c6a9b05dd34741d028862192d6b7e6de9daa578e8256d2"
 }

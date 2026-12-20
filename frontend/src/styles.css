@@ -2992,13 +2992,6 @@ small {
   background: var(--white);
 }
 
-.time-slot > div {
-  padding: 10px;
-  display: grid;
-  gap: 8px;
-  align-content: start;
-}
-
 .jewelry-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
